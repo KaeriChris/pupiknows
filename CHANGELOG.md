@@ -2,8 +2,14 @@
 
 Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung auf GitHub.
 
-## Noch nicht veröffentlicht
+## 0.1.0-beta.1
 
+Erste Version für echte Daten, weiter nur im internen Netz. Einspielen eines Backups, Update und Rückweg sind am Container durchgespielt. Vor dem Update von der Alpha ein Backup erstellen und herunterladen.
+
+- **Anleitung:** neu mit Installation, Betrieb hinter einem Reverse Proxy, Update, Rückweg auf die alte Version und Umzug auf einen neuen Server (`docs/installation.md`), dazu eine Übersicht aller Schlüssel und Verfahren (`docs/kryptografie.md`).
+- **Schutz der Dateien:** Fehlt die Datenbank oder ist sie leer, startet die App nicht mehr mit einer neuen. Vorher hätte sie beim Aufräumen alle abgelegten Dateien gelöscht.
+- **Einspielen:** klare Meldung, wenn die Backup-Datei fehlt oder nicht lesbar ist.
+- **Protokoll:** Unbekannte Namen aus der Anmeldung stehen nicht mehr im Log, es könnte ein vertipptes Passwort sein. Abgelehnte Anfragen hinter einem Reverse Proxy stehen mit der Adresse des Geräts im Log, nicht nur mit der des Proxys.
 - **Umlaute:** Textdateien aus Windows (Windows-1252, UTF-16) und ältere Outlook-Nachrichten werden richtig gelesen. Schon gelesene Texte liest die App nach dem Update von selbst neu.
 - **Mail-Anhänge:** Reicht das Kontingent nicht, steht das an der Nachricht, und die App holt die Anhänge später nach, ohne Neustart.
 - **Verbindungen:** Ein einzelner Rechner kann nicht mehr alle Plätze belegen; ungenutzte Verbindungen enden nach 2 Minuten.
@@ -11,6 +17,8 @@ Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung a
 - **Speicher:** `compose.yaml` erlaubt jetzt 2 GB statt 1 GB. Wird es trotzdem knapp, endet der Hilfsprozess und nicht die App. Eine eigene `compose.yaml` bitte anpassen.
 - **Oberfläche:** Nach einem Update lädt der Browser immer die passende Gestaltung.
 - **Kontingent:** Speichern bleibt auch mit sehr vielen Notiz-Versionen schnell.
+
+Noch nicht dabei: zeitgesteuerte Backups, Boards.
 
 ## 0.1.0-alpha.1
 

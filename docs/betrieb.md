@@ -1,25 +1,6 @@
 # Knowledgebase – Betrieb
 
-Dieses Dokument wächst mit der App. Die vollständige Anleitung für Installation und Update kommt vor der Beta dazu.
-
-## Schnellstart
-
-```sh
-sudo install -d -o "$USER" /opt/knowledgebase
-git clone https://github.com/KaeriChris/pupiknows.git /opt/knowledgebase
-cd /opt/knowledgebase
-# Hauptschlüssel anlegen (siehe „Schlüssel und Datenbank“)
-install -d -m 0700 secrets
-(umask 077 && head -c 32 /dev/urandom | base64 > secrets/kb_master_key)
-sudo chown 10001:10001 secrets/kb_master_key && sudo chmod 0400 secrets/kb_master_key
-# .env anlegen (siehe Kommentare in compose.yaml), mindestens:
-echo "KB_BIND_ADDRESS=192.168.1.10" > .env   # Pflicht: Adresse des Hosts im Heimnetz
-docker compose up -d --build   # der erste Bau dauert einige Minuten
-# Einmal-Code für die Einrichtung aus dem Log holen, dann https://<Adresse>:8080/ öffnen
-docker compose logs knowledgebase | grep Einrichtungs-Code
-```
-
-Mit einem veröffentlichten Image (siehe „Versionen und Releases“) braucht es weder den Quellcode noch den Bau: Statt des Klons reicht `compose.yaml` in `/opt/knowledgebase`, dazu `KB_IMAGE=…` in `.env`. Gestartet wird dann mit `docker compose up -d --no-build`.
+Was die App tut, alle Einstellungen und ihre Schutzmaßnahmen, zum Nachschlagen. Einrichten, aktualisieren, sichern und einspielen Schritt für Schritt: [`installation.md`](installation.md). Verfahren und Schlüssel im Überblick: [`kryptografie.md`](kryptografie.md).
 
 ## Mini-Demo zum Ausprobieren
 
@@ -27,7 +8,7 @@ Nur zum Testen, **nie mit echten Daten**: Die Demo-Konten haben bekannte Passwö
 
 Voraussetzung: Docker mit Compose-Plugin (unter Debian z. B. `docker.io` und `docker-compose`, oder Docker Engine).
 
-1. Repo holen: `git clone --single-branch --branch main …` und in den Ordner wechseln.
+1. Repo holen: `git clone https://github.com/KaeriChris/pupiknows.git` und in den Ordner wechseln.
 2. Starten: `docker compose -f compose.demo.yaml up --build` (der erste Bau dauert einige Minuten).
 3. Im Browser **https://localhost:8443** öffnen, die Zertifikatswarnung bestätigen (selbst signiert) und anmelden als **anna** / `demo-anna-2026` (Admin) oder **ben** / `demo-ben-2026`.
 
@@ -98,7 +79,7 @@ Unter **Verwaltung** (nur für Admins, auch serverseitig geprüft):
 
 - **Benutzer:** Konten anlegen (mit erstem Passwort nach denselben Regeln), zum Admin machen oder Rechte entziehen, sperren (beendet alle Sitzungen) und entsperren, alle Sitzungen beenden, ein neues Passwort setzen (beendet die Sitzungen des Kontos) und löschen (nur mit Bestätigung; Profilbild, Sitzungen und Anmeldeprotokoll werden mitgelöscht).
 - **Schutzregeln:** Das eigene Konto lässt sich dort weder sperren, löschen noch herabstufen, und es bleibt immer mindestens ein aktiver Admin.
-- **Backup:** siehe „Backup und Wiederherstellung“.
+- **Backup:** siehe „Backup“.
 - **Einstellungen:** Untertitel (falls nicht per `KB_SUBTITLE` fest), zusätzliche Netze und Hostnamen (wie im Assistenten, wirken sofort) und das Logo.
 
 ## Bereiche und Rollen
@@ -116,7 +97,7 @@ Unter **Ablage** gibt es ein großes Feld: Dateien hineinziehen, anklicken und a
 - **Manuelle Eingabe / top secret:** Haken beim Hochladen oder auf der Eintragsseite. Die Datei wird normal abgelegt, aber nie maschinell gelesen: kein Textauszug, keine Volltextsuche, kein OCR, keine Inhaltsregeln. Ein schon gelesener Text wird gelöscht, sobald nur noch geheime Einträge die Datei nutzen. Vorschaubilder von Bildern entstehen weiter (das ist kein Lesen von Text). Gefunden wird sie über Titel, Ordner, Dokumentart, Datum, Absender (bis 200 Zeichen) und Beschreibung (bis 2000 Zeichen).
 - Nach dem Hochladen führt der Name jeder Datei direkt zu ihrem Eintrag.
 - Ohne JavaScript funktioniert das normale Formular (bis 20 Dateien, zusammen bis 512 MB je Anfrage).
-- Die Dateiart wird am Inhalt erkannt (PNG, JPG, GIF, WebP, PDF, ZIP), nie an Endung oder Browser-Angabe. Weitere Arten folgen mit der Textauswertung.
+- Die Dateiart wird am Inhalt erkannt (PNG, JPG, GIF, WebP, PDF, ZIP), nie an Endung oder Browser-Angabe. Text, JSON und Outlook-Nachrichten kommen beim Lesen dazu (siehe „Lesemodi und Text aus Dateien“).
 - Gleiche Dateien meldet die App als Hinweis, aber nur, wenn der vorhandene Eintrag in einem Bereich liegt, den man lesen darf.
 - Eine Upload-Anfrage darf 30 Minuten dauern, alle anderen 30 Sekunden.
 
@@ -227,14 +208,14 @@ Hochgeladene Dateien liegen unter `/data/blobs/`, jede einzeln verschlüsselt (X
 - Ordner `0700`, Dateien `0600`. Klartext landet nie auf der Platte; laufende Uploads liegen verschlüsselt in `/data/blobs/tmp/` und werden beim Start weggeräumt.
 - Beim Lesen werden Größe und SHA-256 gegen die DB geprüft; eine veränderte, gekürzte oder vertauschte Datei wird abgelehnt.
 - Dateien ohne Eintrag (nach Löschen von Einträgen, Bereichen oder Konten) räumt die App selbst weg, beim Start gleicht sie Ablage und DB ab.
-- **Backup:** siehe „Backup und Wiederherstellung“. Von Hand kopiert gehören `/data/db/` und `/data/blobs/` zusammen (App vorher anhalten) und sind nur mit demselben Schlüssel (Schlüsseldatei oder Passphrase) lesbar.
+- **Backup:** siehe „Backup“. Von Hand kopiert gehören `/data/db/` und `/data/blobs/` zusammen (App vorher anhalten) und sind nur mit demselben Schlüssel (Schlüsseldatei oder Passphrase) lesbar.
 
 ### Kontingent je Konto
 
 Damit niemand allein den Platz für alle verbraucht, hat jedes Konto eine Grenze: 10 GB und 20 000 Einträge, änderbar mit `KB_QUOTA_GB` und `KB_QUOTA_ENTRIES` (gilt nach einem Neustart). Den eigenen Stand zeigt die Seite **Konto**.
 
 - Gezählt wird, was ein Konto angelegt hat, auch in geteilten Bereichen: Dateien (auch gelöste Mail-Anhänge) und jede gespeicherte Fassung einer Notiz. Gleiche Dateien zählen bei jedem Eintrag voll, obwohl sie nur einmal gespeichert sind; sonst verriete der Verbrauch, ob es eine Datei anderswo schon gibt. Bereiche, in denen das Konto nicht mehr schreiben darf, zählen nicht mit.
-- Wer die Grenze erreicht, kann weiter lesen, herunterladen und löschen, aber nichts Neues ablegen. Passen die Anhänge einer Mail nicht alle hinein, legt die App keinen davon ab; die Mail selbst bleibt vollständig. Fehlende Anhänge holt die App nach einem Neustart nach, sobald wieder Platz ist.
+- Wer die Grenze erreicht, kann weiter lesen, herunterladen und löschen, aber nichts Neues ablegen. Passen die Anhänge einer Mail nicht alle hinein, legt die App keinen davon ab; die Mail selbst bleibt vollständig. Fehlende Anhänge holt sie nach, sobald wieder Platz ist (siehe „Lesemodi und Text aus Dateien“).
 - Unabhängig davon nimmt die App nichts mehr an, wenn auf dem Datenträger weniger als 256 MB frei sind. So laufen Datenbank und Anmeldung weiter. Vorschaubilder, gelesene Texte und Backups zählen nicht zum Kontingent; für den Datenträger also mehr einplanen als die Summe der Konten.
 
 ## Profilbilder und Logo
@@ -250,7 +231,7 @@ Mit `KB_KEY_MODE=passphrase` gibt es keine Schlüsseldatei. Die Passphrase (mind
 - **Passphrase verloren = Daten verloren.** `/data/db/vault` gehört zur Sicherung, ist ohne Passphrase aber wertlos.
 - Fehlversuche beim Entsperren bremsen für alle (die Passphrase ist für alle gleich), damit niemand sie per Raten findet.
 - Den Modus wechseln geht nur vor der Einrichtung.
-- `compose.yaml` erwartet die Datei `secrets/kb_master_key` trotzdem. Statt eines Schlüssels genügt eine leere Datei: `install -d -m 0700 secrets && touch secrets/kb_master_key`.
+- `compose.yaml` erwartet die Datei `secrets/kb_master_key` trotzdem. Statt eines Schlüssels genügt eine leere Datei: `install -d -m 0700 secrets && touch secrets/kb_master_key`. Dazu `KB_KEY_MODE=passphrase` in `.env`.
 
 ## Netz: wer darf rein
 
@@ -279,11 +260,11 @@ Die App enthält keinen Netzwerk-Client. Zusätzlich verhindert die Umgebung Ver
 iptables -I DOCKER-USER -i kb0 -m conntrack --ctstate NEW -j DROP
 ```
 
-(Regel dauerhaft machen, z. B. mit `iptables-persistent`.)
+Die Regel gilt bis zum Neustart des Servers. Dauerhaft z. B. mit einem systemd-Dienst, der sie nach `docker.service` setzt.
 
-**Hinter Reverse Proxy:** App nur in einem `internal: true`-Netz, der Proxy hängt in diesem und im normalen Netz. Interne Netze haben keine Route nach außen; Ports lassen sich dort aber nicht veröffentlichen, daher nur mit Proxy nutzbar. Proxy-Adresse in `KB_TRUSTED_PROXIES` eintragen.
+**Hinter Reverse Proxy:** App nur in einem `internal: true`-Netz, der Proxy hängt in diesem und im normalen Netz. Interne Netze haben keine Route nach außen; Ports lassen sich dort aber nicht veröffentlichen, daher nur mit Proxy nutzbar. Proxy-Adresse in `KB_TRUSTED_PROXIES` eintragen. Fertiges Beispiel: [Installation](installation.md#hinter-einem-reverse-proxy).
 
-### Test (17.12.2026, Docker 29.9)
+### Test (17.12.2026 mit Docker 29.9, wiederholt am 23.12.2026 mit 29.10)
 
 In einer Testumgebung mit simuliertem Heimnetz-Client (`192.168.77.2`) und Internet-Host (`203.0.113.2`) per Netz-Namespaces:
 
@@ -295,6 +276,8 @@ In einer Testumgebung mit simuliertem Heimnetz-Client (`192.168.77.2`) und Inter
 | zum Vergleich Container in Standard-Bridge (mit NAT) → Internet-Host | 200 |
 | mit `DOCKER-USER`-Regel → Internet-Host | keine Verbindung (Timeout) |
 | mit `DOCKER-USER`-Regel: Heimnetz-Client → App | 200 |
+| Container im `internal`-Netz hinter Caddy → Internet-Host | keine Verbindung |
+| Internet-Client über Caddy, auch mit gefälschtem `X-Forwarded-For` | 403, echte Adresse im Log |
 | `internal`-Netz: veröffentlichter Port | wird von Docker ignoriert (bestätigt) |
 | Container läuft als `10001:10001`, read-only, ohne Capabilities, `no-new-privileges`, Healthcheck | bestätigt |
 
@@ -331,16 +314,11 @@ Der Ablauf prüft alles wie die CI, lädt genau das geprüfte Image hoch und leg
 
 | Tag | Bedeutung |
 | --- | --- |
-| `0.1.0-alpha.1` | genau diese Version; empfohlen |
+| `0.1.0-beta.1` | genau diese Version; empfohlen |
 | `alpha`, `beta` | neueste Vorabversion dieser Art |
 | `latest` | neueste fertige Version, ab `0.1.0` |
 
-**Installieren und aktualisieren**
-
-- Ist das Image privat, einmal auf dem Host anmelden: `docker login ghcr.io -u <GitHub-Name>`, als Passwort ein „personal access token (classic)“ nur mit dem Recht `read:packages`. Docker legt das Token auf dem Host ab; deshalb kein Token mit mehr Rechten nehmen.
-- In `.env` `KB_IMAGE=…` setzen. Die Zeile steht fertig im Release, mit Prüfsumme (`@sha256:…`): So startet nur genau dieses Image.
-- `docker compose pull && docker compose up -d --no-build`. Vor einer Migration legt die App selbst ein Backup der Datenbank an; zurück auf eine ältere Version geht es danach nur mit diesem Backup.
-- Debian-Updates kommen erst mit dem nächsten Release ins Image. Images sind nicht signiert; die Prüfsumme aus dem Release sichert den Inhalt.
+Installieren, aktualisieren und zurückgehen: [`installation.md`](installation.md). Debian-Updates kommen erst mit dem nächsten Release ins Image. Images sind nicht signiert; die Prüfsumme aus dem Release sichert den Inhalt.
 
 ## Schlüssel und Datenbank
 
@@ -350,9 +328,7 @@ Der Ablauf prüft alles wie die CI, lädt genau das geprüfte Image hoch und leg
 - Vor jeder Datenbank-Migration (also bei Updates) legt die App automatisch ein verschlüsseltes Backup unter `/data/db/backups/` an; die letzten 5 bleiben erhalten. Ein Downgrade auf eine ältere Version verweigert die App.
 - Alle Dateien und Ordner unter `/data/db` sind nur für die App lesbar (`0600`/`0700`).
 
-## Backup und Wiederherstellung
-
-### Sichern, prüfen, herunterladen
+## Backup
 
 Unter **Verwaltung → Backup** (nur Admins):
 
@@ -368,29 +344,7 @@ Unter **Verwaltung → Backup** (nur Admins):
 
 **Schlüssel getrennt aufbewahren.** Ein Backup ohne den Schlüssel (oder die Passphrase), der beim Erstellen galt, ist wertlos.
 
-### Einspielen
-
-Geht nur auf dem Server, nicht in der Oberfläche: Ein gekapertes Admin-Konto kann so nicht alles überschreiben.
-
-```sh
-docker compose stop
-# Backup, das noch im Volume liegt:
-docker compose run --rm knowledgebase restore /data/backups/knowledgebase-20261223-021500.kbb
-# oder eine heruntergeladene Datei (muss für alle lesbar sein, sie ist verschlüsselt):
-chmod a+r backup.kbb
-docker compose run --rm -v "$PWD/backup.kbb:/backup.kbb:ro" knowledgebase restore /backup.kbb
-docker compose up -d --no-build
-```
-
-- Der Befehl prüft das ganze Backup und packt es daneben aus. Erst wenn alles stimmt, tauscht er es gegen die vorhandenen Daten. Passt der Schlüssel nicht oder ist die Datei beschädigt, ändert sich nichts. Wird der Tausch selbst unterbrochen, bringt ihn der nächste Start zu Ende.
-- Läuft die App noch, bricht er ab (`/data/lock`). Ein zweiter Server auf demselben Volume startet aus demselben Grund nicht.
-- Im Tresor-Modus fragt er nach der Passphrase, die beim Erstellen galt. Sie gilt danach auch wieder für die App.
-- Die bisherigen Daten liegen danach unter `/data/before-restore-…`. Wenn alles stimmt, löschen: `docker compose run --rm --entrypoint sh knowledgebase -c 'rm -r /data/before-restore-*'`. Der Platz muss für beide Stände reichen.
-- Alle Sitzungen enden. Konten, Passwörter und Rechte sind wieder die vom Zeitpunkt des Backups: seitdem gesperrte Konten und entzogene Rechte prüfen.
-- Ein Backup einer älteren Version geht; die Datenbank wird beim nächsten Start angepasst. Eines aus einer neueren Version wird abgelehnt.
-- **Auf einem neuen Server:** erst dieselbe Schlüsseldatei nach `secrets/` legen (Rechte wie im Schnellstart), dann einspielen, dann starten.
-
-Das Einspielen vor dem Ernstfall einmal auf einem anderen Rechner ausprobieren.
+Einspielen, auch auf einem neuen Server: [`installation.md`](installation.md#backup-einspielen).
 
 ## Hilfsprozess für Dateien
 

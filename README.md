@@ -1,10 +1,14 @@
 # Knowledgebase
 
-Selbst gehosteter Wissensspeicher in einem Container: Notizen mit Links, Ablage für Dateien und Screenshots, Suche und Projekt-Boards. Komplett offline, mehrere Benutzer, Web-Oberfläche, auf Debian 13.
+Selbst gehosteter Wissensspeicher in einem Container: Notizen, Ablage für Dateien und Screenshots, Suche. Komplett offline, mehrere Benutzer, Web-Oberfläche, auf Debian 13.
 
-> Status: in Arbeit, noch nicht für den Einsatz gedacht. Fertig sind Benutzer, Bereiche, Dateiablage mit Ordnern, Regeln zum Sortieren, Tags, Notizen mit Versionen, Suche und Backup. Boards folgen.
+> Status: Beta. Fertig sind Benutzer, Bereiche, Dateiablage mit Ordnern, Regeln zum Sortieren, Tags, Notizen mit Versionen, Suche und Backup. Links zwischen Notizen und Projekt-Boards folgen.
 
 Das Projekt hat keine Lizenz. Es gibt keinen Support; Issues und Pull Requests von außen sind nicht vorgesehen. Das Repository nutzt Git-Objekte mit SHA-256 (Git ab 2.30).
+
+## Installieren
+
+Mit dem fertigen Image oder selbst gebaut, samt Update und Backup: [`docs/installation.md`](docs/installation.md).
 
 ## Ausprobieren
 
@@ -16,7 +20,7 @@ Mini-Demo mit Beispieldaten: `docker compose -f compose.demo.yaml up --build`, d
 | --- | --- |
 | `crates/kb-server` | Hauptprozess (`knowledgebase`): Webserver, Oberfläche, Datenbank |
 | `crates/kb-extract` | isolierter Hilfsprozess (`kb-extract`): liest hochgeladene Dateien, läuft mit Landlock, Seccomp und Limits |
-| `docs/` | Betrieb ([`docs/betrieb.md`](docs/betrieb.md)) |
+| `docs/` | [Installation, Update, Backup](docs/installation.md), [Betrieb](docs/betrieb.md), [Kryptografie](docs/kryptografie.md) |
 | `CHANGELOG.md` | Änderungen je Version, Text der Releases |
 
 ## Entwickeln
