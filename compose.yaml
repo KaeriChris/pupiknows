@@ -4,7 +4,7 @@
 #          (baut das Image selbst; ohne --build mit fertigem Image, siehe KB_IMAGE)
 # Update:  KB_IMAGE in .env auf die neue Version setzen, dann
 #          docker compose pull && docker compose up -d --no-build
-#          (Ablauf und Image-Tags: docs/betrieb.md, „Versionen und Releases“)
+#          (Schritt für Schritt: docs/installation.md)
 #
 # Vor dem ersten Start den Hauptschlüssel anlegen (nur für die App lesbar):
 #   install -d -m 0700 secrets
@@ -14,7 +14,7 @@
 #
 # Werte in einer .env-Datei neben dieser Datei setzen, z. B.:
 #   KB_BIND_ADDRESS=192.168.1.10   # Pflicht: Host-Adresse im Heimnetz
-#   KB_IMAGE=ghcr.io/kaerichris/pupiknows:0.1.0-alpha.1   # veröffentlichtes Image
+#   KB_IMAGE=ghcr.io/kaerichris/pupiknows:0.1.0-beta.1   # veröffentlichtes Image
 #   KB_PORT=8080
 #   KB_SUBTITLE=Familienwissen
 #   KB_ALLOWED_NETWORKS=10.8.0.0/24   # z. B. VPN-Netz, falls nicht privat
@@ -27,7 +27,7 @@
 # Achtung: Docker-Ports umgehen ufw. Deshalb nie 0.0.0.0 eintragen, wenn der
 # Host im Internet hängt; die App prüft die Netze zusätzlich selbst.
 # Aufrufe vom Docker-Host selbst über localhost laufen über docker-proxy und
-# werden abgewiesen (siehe docs/betrieb.md, „Standard-Gateway gesperrt“);
+# werden abgewiesen (siehe docs/betrieb.md, „Netz: wer darf rein“);
 # vom Host aus die LAN-Adresse verwenden.
 
 name: knowledgebase

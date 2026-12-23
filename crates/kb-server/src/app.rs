@@ -306,32 +306,32 @@ async fn access_guard(
     let path = req.uri().path().to_owned();
     let start = Instant::now();
 
-    let (client, res) = match state.policy.check(peer.ip(), req.uri(), req.headers()) {
+    let client = state.policy.log_address(peer.ip(), req.headers());
+    let deny = |status: StatusCode, text: &'static str, reason: &str| {
+        tracing::warn!(peer = %peer.ip(), client = %client, "{reason}");
+        (status, text).into_response()
+    };
+
+    let res = match state.policy.check(peer.ip(), req.uri(), req.headers()) {
         Verdict::Allow(client) => {
             req.extensions_mut().insert(ClientIp(client));
-            (client, next.run(req).await)
+            next.run(req).await
         }
-        Verdict::DenyNetwork => {
-            tracing::warn!(peer = %peer.ip(), "Zugriff aus nicht erlaubtem Netz abgelehnt");
-            (
-                peer.ip(),
-                (StatusCode::FORBIDDEN, "Zugriff verweigert").into_response(),
-            )
-        }
-        Verdict::BadForwarding => {
-            tracing::warn!(peer = %peer.ip(), "Proxy-Anfrage ohne gültiges X-Forwarded-For abgelehnt");
-            (
-                peer.ip(),
-                (StatusCode::BAD_REQUEST, "Ungültige Anfrage").into_response(),
-            )
-        }
-        Verdict::BadHost => {
-            tracing::warn!(peer = %peer.ip(), "Anfrage mit nicht erlaubtem Host abgelehnt");
-            (
-                peer.ip(),
-                (StatusCode::BAD_REQUEST, "Ungültige Anfrage").into_response(),
-            )
-        }
+        Verdict::DenyNetwork => deny(
+            StatusCode::FORBIDDEN,
+            "Zugriff verweigert",
+            "Zugriff aus nicht erlaubtem Netz abgelehnt",
+        ),
+        Verdict::BadForwarding => deny(
+            StatusCode::BAD_REQUEST,
+            "Ungültige Anfrage",
+            "Proxy-Anfrage ohne gültiges X-Forwarded-For abgelehnt",
+        ),
+        Verdict::BadHost => deny(
+            StatusCode::BAD_REQUEST,
+            "Ungültige Anfrage",
+            "Anfrage mit nicht erlaubtem Host abgelehnt",
+        ),
     };
 
     // Pfad per Debug-Format: Steuerzeichen werden maskiert (Log-Injection, ASVS 16.4).

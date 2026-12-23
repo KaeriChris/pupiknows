@@ -15,7 +15,7 @@ use rustix::termios::{self, LocalModes, OptionalActions};
 use zeroize::Zeroizing;
 
 use crate::{
-    backup::{self, Keys},
+    backup::{self, BackupError, Keys},
     config::{Config, KeyMode},
     keys::MasterKey,
     lock, password,
@@ -39,7 +39,7 @@ pub fn run(config: &Config, file: Option<&Path>) -> ExitCode {
 
 fn restore(config: &Config, file: &Path) -> Result<(), String> {
     let _lock = lock::take(&config.data_dir).map_err(|e| e.to_string())?;
-    let vault = backup::vault_of(file).map_err(|e| e.to_string())?;
+    let vault = backup::vault_of(file).map_err(|e| open_error(&e, file))?;
     let master = match &config.key_mode {
         KeyMode::File(p) if vault.is_empty() => {
             MasterKey::from_file(p).map_err(|e| e.to_string())?
@@ -87,6 +87,27 @@ fn restore(config: &Config, file: &Path) -> Result<(), String> {
         report.files
     ));
     Ok(())
+}
+
+/// Häufige Fehler beim Öffnen in Klartext. Der Pfad gilt im Container, nicht auf
+/// dem Host; das ist beim Einbinden mit `-v` leicht zu verwechseln.
+fn open_error(e: &BackupError, file: &Path) -> String {
+    let BackupError::Io(io) = e else {
+        return e.to_string();
+    };
+    let file = file.display();
+    match io.kind() {
+        io::ErrorKind::NotFound => format!("{file} gibt es im Container nicht"),
+        io::ErrorKind::PermissionDenied => format!(
+            "{file} ist für die App nicht lesbar; auf dem Host „chmod a+r“ für die Datei ausführen"
+        ),
+        // Fehlt die Datei auf dem Host, legt Docker beim Einbinden einen Ordner an.
+        io::ErrorKind::IsADirectory => format!(
+            "{file} ist ein Ordner. Beim Einbinden mit -v stimmt vermutlich der Pfad auf dem \
+             Host nicht"
+        ),
+        _ => e.to_string(),
+    }
 }
 
 /// Schreibt eine Meldung immer auf die Fehlerausgabe, egal wie `KB_LOG` steht:
@@ -144,6 +165,17 @@ fn read_line(mut from: impl Read) -> io::Result<Zeroizing<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_errors_name_the_cause() {
+        let dir = tempfile::tempdir().unwrap();
+        let message = |p: &Path| open_error(&backup::vault_of(p).unwrap_err(), p);
+        assert!(message(&dir.path().join("x.kbb")).contains("gibt es im Container nicht"));
+        assert!(message(dir.path()).contains("ist ein Ordner"));
+        let other = dir.path().join("notiz.txt");
+        std::fs::write(&other, "kein Backup, aber lang genug für den Kopf").unwrap();
+        assert_eq!(message(&other), BackupError::NotABackup.to_string());
+    }
 
     #[test]
     fn reads_one_line() {

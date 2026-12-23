@@ -235,6 +235,12 @@ pub async fn login_submit(
         None => (None, None),
     };
     let version = stored.as_ref().map(|p| p.version);
+    // Eingaben ohne Konto nicht protokollieren: Im Namensfeld landet
+    // gelegentlich das Passwort (ASVS 16.2.5).
+    let logged_name = user
+        .as_ref()
+        .map_or("(kein solches Konto)", |u| u.username.as_str())
+        .to_owned();
     let verdict = password::verify(form.password.clone(), stored.map(|p| p.hash)).await;
     let ip_text = ip.to_string();
 
@@ -254,7 +260,7 @@ pub async fn login_submit(
                     }
                 });
             }
-            tracing::warn!(client = %ip, user = ?user_key, "Anmeldung fehlgeschlagen");
+            tracing::warn!(client = %ip, user = %logged_name, "Anmeldung fehlgeschlagen");
             return pages::login(
                 layout,
                 &raw_name,
@@ -306,7 +312,7 @@ pub async fn login_submit(
         .await;
     match created {
         Ok(None) => {
-            tracing::warn!(client = %ip, user = ?user_key, "Anmeldung fehlgeschlagen");
+            tracing::warn!(client = %ip, user = %logged_name, "Anmeldung fehlgeschlagen");
             pages::login(
                 layout,
                 &raw_name,

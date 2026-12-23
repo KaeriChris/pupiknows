@@ -146,6 +146,12 @@ impl AccessPolicy {
         Err(Verdict::BadForwarding)
     }
 
+    /// Client-Adresse fürs Protokoll: hinter einem Proxy die weitergeleitete,
+    /// sonst (oder ohne brauchbare Angabe) die der Gegenstelle.
+    pub fn log_address(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+        self.client_ip(peer, headers).unwrap_or(peer).to_canonical()
+    }
+
     /// Erlaubt sind `localhost`, IP-Adressen und eingetragene Hostnamen. Damit
     /// greifen DNS-Rebinding und gefälschte Host-Kopfzeilen nicht.
     fn host_ok(&self, uri: &Uri, headers: &HeaderMap) -> bool {
@@ -191,6 +197,11 @@ impl SharedPolicy {
     /// Siehe [`AccessPolicy::check`].
     pub fn check(&self, peer: IpAddr, uri: &Uri, headers: &HeaderMap) -> Verdict {
         self.read().check(peer, uri, headers)
+    }
+
+    /// Siehe [`AccessPolicy::log_address`].
+    pub fn log_address(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+        self.read().log_address(peer, headers)
     }
 
     /// Ersetzt die Richtlinie.
@@ -416,6 +427,17 @@ mod tests {
             &hdrs("localhost", &["192.168.1.5"]),
         );
         assert_eq!(v, Verdict::Allow(ip("192.168.1.5")));
+    }
+
+    #[test]
+    fn denied_clients_behind_a_proxy_are_named() {
+        let p = policy(&["172.20.0.2/32"], &[]);
+        let address = |peer, xff: &[&str]| p.log_address(ip(peer), &hdrs("localhost", xff));
+        assert_eq!(address("172.20.0.2", &["203.0.113.9"]), ip("203.0.113.9"));
+        // Nur eingetragenen Proxys wird geglaubt.
+        assert_eq!(address("192.168.1.5", &["203.0.113.9"]), ip("192.168.1.5"));
+        assert_eq!(address("172.20.0.2", &["quatsch"]), ip("172.20.0.2"));
+        assert_eq!(address("172.20.0.2", &[]), ip("172.20.0.2"));
     }
 
     #[test]

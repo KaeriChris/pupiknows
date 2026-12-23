@@ -412,6 +412,14 @@ impl BlobStore {
     }
 }
 
+/// Liegen unter `data_dir` schon fertige Dateien? Blockierend.
+pub fn any_stored(data_dir: &Path) -> std::io::Result<bool> {
+    match list_names(&data_dir.join("blobs")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        names => names.map(|n| !n.is_empty()),
+    }
+}
+
 fn list_names(dir: &Path) -> std::io::Result<Vec<[u8; 32]>> {
     {
         let mut out = Vec::new();

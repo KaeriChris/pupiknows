@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     backup,
-    blobs::BlobStore,
+    blobs::{self, BlobStore},
     keys::{MasterKey, Purpose},
     parts::Waiting,
     quota::Quota,
@@ -93,6 +93,8 @@ pub enum DbError {
     WrongKey,
     /// DB ist neuer als dieses Programm.
     TooNew { db: u32, known: u32 },
+    /// Leere oder neue DB, obwohl schon Dateien abgelegt sind.
+    Missing,
 }
 
 impl fmt::Display for DbError {
@@ -107,6 +109,11 @@ impl fmt::Display for DbError {
                 f,
                 "Datenbank hat Version {db}, dieses Programm kennt nur bis {known}; \
                  bitte neueres Image verwenden (kein Downgrade)"
+            ),
+            Self::Missing => f.write_str(
+                "Die Datenbank fehlt oder ist leer, unter blobs/ liegen aber Dateien. Damit sie \
+                 nicht als überflüssig gelöscht werden, startet die App nicht; bitte die \
+                 Datenbank zurücklegen oder ein Backup einspielen",
             ),
         }
     }
@@ -147,6 +154,10 @@ impl Db {
         let path = dir.join(DB_FILE);
         let key = master.derive(Purpose::Database);
         let mut conn = open_keyed(&path, &key)?;
+        // Eine leere DB kennt keine Datei; das Aufräumen würde alle löschen.
+        if schema_version(&conn)? == 0 && blobs::any_stored(data_dir)? {
+            return Err(DbError::Missing);
+        }
         migrate(&mut conn, &key, &dir.join("backups"))?;
         let blobs = BlobStore::open(data_dir, master)?;
         Ok(Self {
@@ -473,6 +484,28 @@ mod tests {
             want,
             "Bestand steht gefaltet im Index"
         );
+    }
+
+    #[test]
+    fn a_lost_database_does_not_cost_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(Db::open(dir.path(), &key(1)).unwrap());
+        let stored = dir.path().join("blobs/ab/cd");
+        fs::create_dir_all(&stored).unwrap();
+        fs::write(stored.join("ab".repeat(32)), b"x").unwrap();
+        drop(Db::open(dir.path(), &key(1)).unwrap());
+
+        let backup = fs::read(db_path(dir.path())).unwrap();
+        fs::remove_file(db_path(dir.path())).unwrap();
+        // Auch beim zweiten Mal, wenn die leere Datei schon da ist.
+        for _ in 0..2 {
+            assert!(matches!(
+                Db::open(dir.path(), &key(1)),
+                Err(DbError::Missing)
+            ));
+        }
+        fs::write(db_path(dir.path()), backup).unwrap();
+        drop(Db::open(dir.path(), &key(1)).unwrap());
     }
 
     #[test]
