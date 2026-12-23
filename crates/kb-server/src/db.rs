@@ -15,6 +15,7 @@ use crate::{
     backup,
     blobs::BlobStore,
     keys::{MasterKey, Purpose},
+    parts::Waiting,
     quota::Quota,
 };
 
@@ -68,6 +69,11 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "password_change",
         include_str!("../migrations/0020_password_change.sql"),
     ),
+    (
+        "quota_index",
+        include_str!("../migrations/0021_quota_index.sql"),
+    ),
+    ("charsets", include_str!("../migrations/0022_charsets.sql")),
 ];
 
 /// Anzahl aufbewahrter Backups vor Migrationen.
@@ -128,6 +134,7 @@ pub struct Db {
     blobs: Arc<BlobStore>,
     backup_keys: Arc<backup::Keys>,
     quota: Quota,
+    waiting_parts: Arc<Waiting>,
 }
 
 impl Db {
@@ -147,6 +154,7 @@ impl Db {
             blobs: Arc::new(blobs),
             backup_keys: Arc::new(backup::Keys::new(master)?),
             quota: Quota::default(),
+            waiting_parts: Arc::default(),
         })
     }
 
@@ -159,6 +167,11 @@ impl Db {
     /// Kontingent je Konto.
     pub fn quota(&self) -> Quota {
         self.quota
+    }
+
+    /// Nachrichten, deren Anhänge noch nicht abgelegt werden konnten.
+    pub fn waiting_parts(&self) -> &Waiting {
+        &self.waiting_parts
     }
 
     /// Schlüssel für Backups der ganzen Ablage.

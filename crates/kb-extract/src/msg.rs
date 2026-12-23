@@ -8,6 +8,8 @@
 
 use std::io::{Cursor, Read};
 
+use encoding_rs::Encoding;
+
 use crate::text::{MAX_TEXT, finish};
 
 /// Höchstlänge einer Kopf-Eigenschaft in Byte (UTF-16 zählt doppelt).
@@ -32,6 +34,7 @@ const BODY: u16 = 0x1000;
 const BODY_HTML: u16 = 0x1013;
 const RTF_COMPRESSED: u16 = 0x1009;
 const INTERNET_CPID: u16 = 0x3FDE;
+const MESSAGE_CODEPAGE: u16 = 0x3FFD;
 const CLIENT_SUBMIT_TIME: u16 = 0x0039;
 const MESSAGE_DELIVERY_TIME: u16 = 0x0E06;
 
@@ -53,7 +56,8 @@ pub fn read(input: &[u8]) -> Result<Vec<u8>, String> {
     // anderen Compound-Dateien (z. B. alten Word-Dateien).
     let props = stream(&mut file, "/__properties_version1.0", MAX_PROPS)
         .ok_or("keine Outlook-Nachricht")?;
-    let mut text = |id: u16, max: u64| string(&mut file, "", id, max);
+    let ansi = ansi_encoding(&props);
+    let mut text = |id: u16, max: u64| string(&mut file, "", id, max, ansi);
 
     let subject = text(SUBJECT, MAX_FIELD);
     let name = text(SENDER_NAME, MAX_FIELD).or_else(|| text(SENT_REPRESENTING_NAME, MAX_FIELD));
@@ -120,8 +124,7 @@ fn html_body(file: &mut cfb::CompoundFile<Cursor<&[u8]>>, props: &[u8]) -> Optio
             let enc = long(props, INTERNET_CPID)
                 .and_then(|cp| crate::rtf::codepage(i64::from(cp)))
                 .or_else(|| {
-                    crate::html::meta_charset(&raw)
-                        .and_then(|l| encoding_rs::Encoding::for_label(l.as_bytes()))
+                    crate::html::meta_charset(&raw).and_then(|l| Encoding::for_label(l.as_bytes()))
                 })
                 .unwrap_or(if std::str::from_utf8(&raw).is_ok() {
                     encoding_rs::UTF_8
@@ -188,9 +191,9 @@ pub fn parts(input: &[u8]) -> Result<Vec<u8>, String> {
     }
     let mut file =
         cfb::CompoundFile::open(Cursor::new(input)).map_err(|_| "Compound File kaputt")?;
-    if !file.is_stream("/__properties_version1.0") {
-        return Err("keine Outlook-Nachricht".into());
-    }
+    let props = stream(&mut file, "/__properties_version1.0", MAX_PROPS)
+        .ok_or("keine Outlook-Nachricht")?;
+    let ansi = ansi_encoding(&props);
     let mut storages: Vec<String> = file
         .read_storage("/")
         .map_err(|_| "Compound File kaputt")?
@@ -221,7 +224,7 @@ pub fn parts(input: &[u8]) -> Result<Vec<u8>, String> {
         };
         let name = [ATTACH_LONG_FILENAME, ATTACH_FILENAME, DISPLAY_NAME]
             .into_iter()
-            .find_map(|id| string(&mut file, storage, id, MAX_FIELD))
+            .find_map(|id| string(&mut file, storage, id, MAX_FIELD, ansi))
             .map(|n| clean_name(&n))
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| format!("Anhang {}", n + 1));
@@ -267,21 +270,45 @@ fn stream(file: &mut cfb::CompoundFile<Cursor<&[u8]>>, path: &str, max: u64) -> 
     Some(out)
 }
 
+/// Zeichensatz der 8-Bit-Texte: Codepage der Nachricht, sonst abgeleitet aus
+/// der ihres HTML-Teils, sonst Windows-1252.
+fn ansi_encoding(props: &[u8]) -> &'static Encoding {
+    let page = |id| long(props, id).and_then(|cp| crate::rtf::codepage(i64::from(cp)));
+    page(MESSAGE_CODEPAGE)
+        .or_else(|| windows_page(long(props, INTERNET_CPID)?))
+        .unwrap_or(encoding_rs::WINDOWS_1252)
+}
+
+/// Windows-Codepage der Sprache, für die eine Internet-Codepage steht: Der
+/// HTML-Teil reist etwa als KOI8-R, die 8-Bit-Texte daneben sind Windows-1251.
+/// UTF-8 verrät keine Sprache.
+fn windows_page(internet: u32) -> Option<&'static Encoding> {
+    let page = match internet {
+        65001 => return None,
+        28592 => 1250,
+        20866 | 21866 | 28595 => 1251,
+        20127 | 28591 | 28605 => 1252,
+        28597 => 1253,
+        50220 | 51932 => 932,
+        other => other,
+    };
+    crate::rtf::codepage(i64::from(page))
+}
+
 /// Text-Eigenschaft der Nachricht (Unicode bevorzugt, sonst 8-Bit).
 fn string(
     file: &mut cfb::CompoundFile<Cursor<&[u8]>>,
     storage: &str,
     id: u16,
     max: u64,
+    ansi: &'static Encoding,
 ) -> Option<String> {
     let path = |ty: u16| format!("{storage}/__substg1.0_{id:04X}{ty:04X}");
     let text = if let Some(raw) = stream(file, &path(PT_UNICODE), max) {
         utf16le(&raw)
     } else {
-        // 8-Bit-Text in der Codepage der Nachricht; ohne Tabellen als Latin-1
-        // gelesen (für ASCII und die meisten westlichen Zeichen richtig).
         let raw = stream(file, &path(PT_STRING8), max)?;
-        raw.iter().map(|&b| char::from(b)).collect()
+        ansi.decode_without_bom_handling(&raw).0.into_owned()
     };
     let text = text.trim_end_matches('\0').trim();
     (!text.is_empty()).then(|| text.to_owned())
@@ -406,15 +433,15 @@ pub(crate) mod tests {
         );
     }
 
-    /// Nachricht mit Codepage im Eigenschafts-Stream.
-    fn with_cpid(fields: &[(u16, u16, Vec<u8>)], cpid: u32) -> Vec<u8> {
+    /// Nachricht mit Codepages im Eigenschafts-Stream.
+    fn with_pages(fields: &[(u16, u16, Vec<u8>)], pages: &[(u16, u32)]) -> Vec<u8> {
         let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
         let mut props = vec![0u8; 32];
-        props.extend_from_slice(
-            &((u32::from(INTERNET_CPID) << 16) | u32::from(PT_LONG)).to_le_bytes(),
-        );
-        props.extend_from_slice(&6u32.to_le_bytes());
-        props.extend_from_slice(&u64::from(cpid).to_le_bytes());
+        for (id, cp) in pages {
+            props.extend_from_slice(&((u32::from(*id) << 16) | u32::from(PT_LONG)).to_le_bytes());
+            props.extend_from_slice(&6u32.to_le_bytes());
+            props.extend_from_slice(&u64::from(*cp).to_le_bytes());
+        }
         file.create_stream("/__properties_version1.0")
             .unwrap()
             .write_all(&props)
@@ -430,11 +457,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn eight_bit_text_uses_the_code_page() {
+        let subject = |raw: &[u8], pages: &[(u16, u32)]| {
+            let input = with_pages(&[(SUBJECT, PT_STRING8, raw.to_vec())], pages);
+            let out = String::from_utf8(read(&input).unwrap()).unwrap();
+            let line = out.lines().next().unwrap();
+            line.strip_prefix("Betreff: ").unwrap().to_owned()
+        };
+        assert_eq!(subject(b"\xDCbung 5 \x80", &[]), "Übung 5 €");
+        // Osteuropäisch; die Angabe der Nachricht geht vor.
+        let both = [(INTERNET_CPID, 1252), (MESSAGE_CODEPAGE, 1250)];
+        assert_eq!(subject(b"\xA3\xF3d\x9F", &both), "Łódź");
+        assert_eq!(subject(b"\xA3\xF3d\x9F", &[(INTERNET_CPID, 1250)]), "Łódź");
+        // Internet-Codepage: Es gilt die Windows-Codepage derselben Sprache.
+        let koi8 = [(INTERNET_CPID, 20866)];
+        assert_eq!(subject(b"\xD1\xF7\xE5\xF2", &koi8), "Счет");
+        // UTF-8 im HTML-Teil sagt nichts über die 8-Bit-Texte.
+        assert_eq!(subject(b"\xDCbung", &[(INTERNET_CPID, 65001)]), "Übung");
+        let utf8 = [(MESSAGE_CODEPAGE, 65001)];
+        assert_eq!(subject("Übung".as_bytes(), &utf8), "Übung");
+    }
+
+    #[test]
     fn html_and_rtf_bodies_are_used_without_plain_text() {
         // HTML in Windows-1252 laut Codepage der Nachricht.
         let html = b"<html><head><style>x{}</style></head><body><p>Gr\xfc\xdfe</p>\
                      <script>bad()</script><p>&euro; 5</p></body></html>";
-        let input = with_cpid(&[(BODY_HTML, PT_BINARY, html.to_vec())], 1252);
+        let input = with_pages(
+            &[(BODY_HTML, PT_BINARY, html.to_vec())],
+            &[(INTERNET_CPID, 1252)],
+        );
         let out = String::from_utf8(read(&input).unwrap()).unwrap();
         assert!(out.ends_with("\nGrüße\n\n€ 5"), "{out}");
         assert!(!out.contains("bad()"));

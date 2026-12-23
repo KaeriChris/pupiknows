@@ -4,6 +4,9 @@
 //! [`MAX_TEXT`] Byte. Steuerzeichen außer Zeilenumbruch und Tab werden zu
 //! Leerzeichen. Was kein Text ist, wird abgelehnt statt geraten.
 
+use std::borrow::Cow;
+
+use encoding_rs::{Encoding, WINDOWS_1252};
 use serde_json::Value;
 
 /// Höchstlänge des Ergebnisses (danach wird abgeschnitten).
@@ -54,14 +57,35 @@ pub(crate) fn finish(text: &str) -> Result<Vec<u8>, String> {
     Ok(out.into_bytes())
 }
 
-/// Klartext: UTF-8 (BOM wird entfernt), ungültige Bytes ersetzt. Dateien mit
-/// Null-Bytes sind binär und werden abgelehnt.
+/// Klartext, Zeichensatz siehe [`decode`]. Dateien mit Null-Bytes sind binär
+/// und werden abgelehnt.
 pub fn plain(input: &[u8]) -> Result<Vec<u8>, String> {
-    if input.contains(&0) {
+    let text = decode(input);
+    if text.contains('\0') {
         return Err("kein Text (Null-Bytes)".into());
     }
-    let input = input.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(input);
-    finish(&String::from_utf8_lossy(input))
+    finish(&text)
+}
+
+/// Zeichensatz: laut Startmarke (BOM) UTF-8 oder UTF-16, sonst UTF-8. Ist das
+/// ungültig, war es meist Windows-1252 (so speichert Excel CSV-Dateien). Eine
+/// UTF-8-Datei mit einzelnen kaputten Stellen bleibt UTF-8, sonst würden alle
+/// ihre Umlaute falsch.
+fn decode(input: &[u8]) -> Cow<'_, str> {
+    if let Some((encoding, bom)) = Encoding::for_bom(input) {
+        let rest = input.get(bom..).unwrap_or_default();
+        return encoding.decode_without_bom_handling(rest).0;
+    }
+    let (mut good, mut bad) = (0usize, 0usize);
+    for chunk in input.utf8_chunks() {
+        good += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
+        bad += usize::from(!chunk.invalid().is_empty());
+    }
+    if bad > good {
+        WINDOWS_1252.decode_without_bom_handling(input).0
+    } else {
+        String::from_utf8_lossy(input)
+    }
 }
 
 /// JSON: Schlüssel (alphabetisch je Objekt) und Werte, je Zeile einer. Die Verschachtelungstiefe
@@ -130,7 +154,6 @@ mod tests {
             plain(b"\xEF\xBB\xBFHallo\x07Welt\n").unwrap(),
             b"Hallo Welt\n"
         );
-        assert_eq!(plain(b"a\xffb").unwrap(), "a\u{fffd}b".as_bytes());
         assert!(plain(b"PK\x03\x04\x00\x00").is_err());
         // Richtungszeichen verfälschen die Anzeige nicht.
         assert_eq!(
@@ -139,6 +162,26 @@ mod tests {
         );
         assert!(plain(b" \n\t ").is_err());
         assert!(json(b"[null, {}]").is_err());
+    }
+
+    #[test]
+    fn charsets_from_windows() {
+        let want = "Größe;Übung;5 €\n";
+        let read = |b: &[u8]| String::from_utf8(plain(b).unwrap()).unwrap();
+        assert_eq!(read(want.as_bytes()), want);
+        assert_eq!(read(b"Gr\xF6\xDFe;\xDCbung;5 \x80\n"), want);
+        let utf16 = |bom: [u8; 2], unit: fn(u16) -> [u8; 2]| {
+            let mut b = bom.to_vec();
+            b.extend(want.encode_utf16().flat_map(unit));
+            b
+        };
+        assert_eq!(read(&utf16([0xFF, 0xFE], u16::to_le_bytes)), want);
+        assert_eq!(read(&utf16([0xFE, 0xFF], u16::to_be_bytes)), want);
+        // UTF-8 mit einer kaputten Stelle: Die Umlaute bleiben richtig.
+        assert_eq!(read(b"M\xC3\xBCller \xFF"), "Müller \u{fffd}");
+        // Hinter der Startmarke stehen Null-Zeichen oder ein halbes Zeichen.
+        assert!(plain(b"\xFF\xFEa\0\0\0").is_err());
+        assert_eq!(read(b"\xFF\xFEa\0b"), "a\u{fffd}");
     }
 
     #[test]

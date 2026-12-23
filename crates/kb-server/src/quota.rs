@@ -75,6 +75,15 @@ impl Full {
     }
 }
 
+/// Größe aller Fassungen eines Kontos.
+fn notes_sql() -> String {
+    format!(
+        "SELECT coalesce(sum(octet_length(v.body)), 0) FROM note_versions v \
+         JOIN entries e ON e.id = v.entry_id \
+         WHERE v.saved_by = ?1 AND e.space_id IN ({WRITABLE_IDS_SQL})"
+    )
+}
+
 /// Verbrauch eines Kontos.
 pub fn usage(c: &Connection, user: i64) -> Result<Usage, DbError> {
     let (entries, files): (i64, i64) = c.query_row(
@@ -86,15 +95,7 @@ pub fn usage(c: &Connection, user: i64) -> Result<Usage, DbError> {
         [user],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let notes: i64 = c.query_row(
-        &format!(
-            "SELECT coalesce(sum(octet_length(v.body)), 0) FROM note_versions v \
-             JOIN entries e ON e.id = v.entry_id \
-             WHERE v.saved_by = ?1 AND e.space_id IN ({WRITABLE_IDS_SQL})"
-        ),
-        [user],
-        |r| r.get(0),
-    )?;
+    let notes: i64 = c.query_row(&notes_sql(), [user], |r| r.get(0))?;
     Ok(Usage {
         bytes: files.unsigned_abs().saturating_add(notes.unsigned_abs()),
         entries: entries.unsigned_abs(),
@@ -109,14 +110,18 @@ pub fn check(
     quota: Quota,
     add: Usage,
 ) -> Result<Result<(), Full>, DbError> {
-    let used = usage(c, user)?;
-    Ok(if used.bytes.saturating_add(add.bytes) > quota.bytes {
+    Ok(fits(usage(c, user)?, quota, add))
+}
+
+/// Passt `add` noch zu `used`?
+pub fn fits(used: Usage, quota: Quota, add: Usage) -> Result<(), Full> {
+    if used.bytes.saturating_add(add.bytes) > quota.bytes {
         Err(Full::Bytes)
     } else if add.entries > 0 && used.entries.saturating_add(add.entries) > quota.entries {
         Err(Full::Entries)
     } else {
         Ok(())
-    })
+    }
 }
 
 #[cfg(test)]
@@ -166,5 +171,26 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    /// Läuft bei jedem Speichern, während die Datenbank gesperrt ist: Die Texte
+    /// dürfen dafür nicht gelesen werden.
+    #[tokio::test]
+    async fn note_sizes_come_from_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path(), &MasterKey::from_derived(&[3; 32])).unwrap();
+        let plan = db
+            .call(|c| {
+                let mut q = c.prepare(&format!("EXPLAIN QUERY PLAN {}", notes_sql()))?;
+                let rows = q.query_map([1], |r| r.get::<_, String>(3))?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|l| l.contains("COVERING INDEX note_versions_by_user")),
+            "{plan:?}"
+        );
     }
 }

@@ -196,8 +196,8 @@ pub(crate) async fn run(db: &Db, x: &Extractor, stored: &Stored, kind: Kind) -> 
             tracing::error!(error = %e, "Text: Hilfsprozess nicht startbar");
             Extracted::Retry
         }
-        Err(ExtractError::Timeout) => {
-            tracing::warn!("Text: Zeitlimit, später erneut");
+        Err(e @ (ExtractError::Timeout | ExtractError::Killed)) => {
+            tracing::warn!(error = %e, "Text: später erneut");
             Extracted::Skip
         }
         Err(e) => {

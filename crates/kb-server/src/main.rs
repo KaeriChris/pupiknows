@@ -66,7 +66,12 @@ mod users;
 mod vault;
 mod views;
 
-use std::{path::Path, process::ExitCode, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
+    time::Duration,
+};
 
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -80,6 +85,8 @@ use crate::{
     store::{Phase, Store},
 };
 
+/// Abstand der Prüfungen des selbst signierten Zertifikats.
+const CERT_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {
@@ -312,7 +319,8 @@ async fn open_store(config: &Config, demo: bool) -> std::io::Result<Store> {
 async fn setup_tls(
     config: &Config,
     extra_hosts: &[String],
-) -> std::io::Result<Option<tokio_rustls::TlsAcceptor>> {
+) -> std::io::Result<Option<tls::SharedAcceptor>> {
+    let mut own = None;
     let tls = match &config.tls {
         TlsMode::Off => {
             tracing::warn!("HTTPS aus: nur HTTP hinter eingetragenem Reverse Proxy");
@@ -322,6 +330,7 @@ async fn setup_tls(
             let dir = config.data_dir.join("tls");
             let mut hosts = config.trusted_hosts.clone();
             hosts.extend(extra_hosts.iter().cloned());
+            own = Some((dir.clone(), hosts.clone()));
             tokio::task::spawn_blocking(move || tls::self_signed(&dir, &hosts))
                 .await
                 .map_err(std::io::Error::other)?
@@ -336,7 +345,42 @@ async fn setup_tls(
         sha256 = %tls.fingerprint,
         "HTTPS aktiv (TLS 1.3). Fingerabdruck beim ersten Aufruf im Browser vergleichen"
     );
-    Ok(Some(tokio_rustls::TlsAcceptor::from(tls.config)))
+    let acceptor = tls::SharedAcceptor::new(&tls);
+    if let Some((dir, hosts)) = own {
+        tokio::spawn(renew_daily(acceptor.clone(), tls.fingerprint, dir, hosts));
+    }
+    Ok(Some(acceptor))
+}
+
+/// Prüft das selbst signierte Zertifikat täglich, damit es auch bei langer
+/// Laufzeit ohne Neustart nicht abläuft.
+async fn renew_daily(
+    acceptor: tls::SharedAcceptor,
+    mut fingerprint: String,
+    dir: PathBuf,
+    hosts: Vec<String>,
+) {
+    loop {
+        tokio::time::sleep(CERT_CHECK).await;
+        let (a, f, d, h) = (
+            acceptor.clone(),
+            fingerprint.clone(),
+            dir.clone(),
+            hosts.clone(),
+        );
+        match tokio::task::spawn_blocking(move || tls::renew(&a, &f, &d, &h)).await {
+            Ok(Ok(None)) => {}
+            Ok(Ok(Some(new))) => {
+                tracing::warn!(
+                    sha256 = %new,
+                    "Zertifikat erneuert. Der Browser warnt einmal, dabei den Fingerabdruck vergleichen"
+                );
+                fingerprint = new;
+            }
+            Ok(Err(e)) => tracing::error!(error = %e, "Zertifikat nicht erneuert, morgen erneut"),
+            Err(e) => tracing::error!(error = %e, "Zertifikat nicht geprüft"),
+        }
+    }
 }
 
 /// Startet nur, wenn der Hilfsprozess für Dateien wirklich eingesperrt ist.

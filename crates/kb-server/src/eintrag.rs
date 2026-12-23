@@ -33,6 +33,7 @@ use crate::{
     extract::{Kind as TextKind, Preview},
     folders::{self, Refusal},
     pages::{self, Layout, Section},
+    parts::{self, Why},
     previews,
     session::Current,
     spaces::{self, Denied, Role},
@@ -125,7 +126,9 @@ struct EntryPage {
     can_write: bool,
     targets: Vec<MoveTarget>,
     /// Nachricht und Anhänge.
-    related: crate::parts::Related,
+    related: parts::Related,
+    /// Anhänge fehlen noch.
+    parts_hint: Option<&'static str>,
     /// Tags mit kodierter Adresse.
     tags: Vec<(String, String)>,
     /// Ziel der Tag-Formulare.
@@ -221,7 +224,7 @@ struct Loaded {
     text: texts::State,
     targets: Vec<MoveTarget>,
     place: Place,
-    related: crate::parts::Related,
+    related: parts::Related,
     tags: Vec<String>,
     suggestions: Vec<String>,
 }
@@ -386,7 +389,7 @@ async fn load(db: &crate::db::Db, user: i64, id: i64) -> Result<Result<Loaded, D
             Err(d) => return Ok(Err(d)),
         };
         let place = load_place(c, &entry)?;
-        let related = crate::parts::related(c, id)?;
+        let related = parts::related(c, id)?;
         let tags = crate::tags::of_entry(c, id)?;
         let suggestions = if space.role >= Role::Write {
             crate::tags::suggestions(c, user)?
@@ -406,6 +409,17 @@ async fn load(db: &crate::db::Db, user: i64, id: i64) -> Result<Result<Loaded, D
         }))
     })
     .await
+}
+
+/// Hinweis, warum Anhänge fehlen. Wie es um das Kontingent steht, erfährt nur
+/// das Konto selbst.
+fn parts_hint(why: Why, reader: i64) -> &'static str {
+    match why {
+        Why::Quota { user, .. } if user == reader => {
+            "Die Anhänge sind noch nicht abgelegt, dein Kontingent reicht dafür nicht. Den Stand zeigt die Seite „Konto“. Sobald genug frei ist, holt die App das nach, wenn du diese Seite oder die Ablage öffnest."
+        }
+        _ => "Die Anhänge sind noch nicht abgelegt. Die App versucht es später erneut.",
+    }
 }
 
 async fn show(
@@ -429,6 +443,16 @@ async fn show(
         texts::fill_later(db.clone(), state.extractor.clone());
     }
     let e = l.entry;
+    let waiting = e
+        .blob
+        .as_ref()
+        .filter(|_| !e.secret)
+        .and_then(|b| db.waiting_parts().why(id, &b.name));
+    if waiting.is_some() {
+        // Vielleicht ist inzwischen Platz; ob ja, prüft der Durchgang ohne zu lesen.
+        parts::fill_later(db.clone(), state.extractor.clone());
+    }
+    let parts_hint = waiting.map(|w| parts_hint(w, current.user.id));
     let image = e
         .media_type
         .as_deref()
@@ -467,6 +491,7 @@ async fn show(
             e: view,
             place: l.place,
             related: l.related,
+            parts_hint,
             tags: crate::tags::with_urls(l.tags),
             tags_action: format!("/eintrag/{id}/tags"),
             suggestions: l.suggestions,
@@ -1035,7 +1060,7 @@ struct MailPage {
     secret: bool,
     /// Kopf und Text, wie der Hilfsprozess sie liest; `None`: nicht lesbar.
     text: Option<String>,
-    related: crate::parts::Related,
+    related: parts::Related,
 }
 
 /// Druckbare Ansicht einer Outlook-Nachricht. Wird bei jedem Aufruf im
@@ -1082,7 +1107,7 @@ async fn show_mail(state: &AppState, current: &Current, id: i64, confirmed: bool
     let res = db
         .call(move |c| {
             Ok(match entries::get(c, uid, id, Role::Read)? {
-                Ok(e) => Ok((e, crate::parts::related(c, id)?)),
+                Ok(e) => Ok((e, parts::related(c, id)?)),
                 Err(d) => Err(d),
             })
         })

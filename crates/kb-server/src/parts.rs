@@ -9,7 +9,11 @@
 //! secret“ werden nie zerlegt. Anhänge von Anhängen werden nicht weiter
 //! zerlegt (Tiefe 1).
 
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
@@ -21,13 +25,110 @@ use crate::{
     db::{Db, DbError},
     entries::{self, NewFile, OUTLOOK_MSG, StoreError},
     extract::{ExtractError, Extractor, MsgPart},
-    quota::{self, Usage},
+    quota::{self, Quota, Usage},
 };
 
 /// Es läuft höchstens ein Durchgang gleichzeitig.
 static WORK: Semaphore = Semaphore::const_new(1);
-/// In diesem Lauf übersprungene Nachrichten (vorübergehende Fehler).
-static SKIPPED: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
+/// Abstand bis zum nächsten Versuch nach einem Zeitlimit oder Lesefehler.
+const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// Nachrichten, deren Anhänge gerade nicht abgelegt werden konnten. Steht nur im
+/// Speicher; nach einem Neustart stellt der erste Durchgang es neu fest.
+#[derive(Debug, Default)]
+pub struct Waiting(Mutex<HashMap<i64, Wait>>);
+
+#[derive(Debug, Clone, Copy)]
+struct Wait {
+    /// Datei der Nachricht: Eintragsnummern vergibt SQLite nach dem Löschen neu.
+    blob: [u8; 32],
+    why: Why,
+}
+
+/// Warum die Anhänge einer Nachricht noch fehlen.
+#[derive(Debug, Clone, Copy)]
+pub enum Why {
+    /// Das Kontingent von `user` reicht nicht für `add`.
+    Quota {
+        /// Konto, das die Nachricht hochgeladen hat.
+        user: i64,
+        /// Was die Anhänge brauchen.
+        add: Usage,
+    },
+    /// Vorübergehendes Problem: ab dann erneut versuchen.
+    Until(Instant),
+}
+
+impl Waiting {
+    fn lock(&self) -> MutexGuard<'_, HashMap<i64, Wait>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wartet die Nachricht `id` mit der Datei `blob`, und worauf?
+    pub fn why(&self, id: i64, blob: &[u8; 32]) -> Option<Why> {
+        self.lock()
+            .get(&id)
+            .filter(|w| w.blob == *blob)
+            .map(|w| w.why)
+    }
+
+    /// „Regeln erneut anwenden“ für eine Nachricht: beim nächsten Durchgang versuchen.
+    pub fn retry(&self, id: i64) {
+        self.lock().remove(&id);
+    }
+
+    /// Dasselbe für alle Nachrichten eines Bereichs.
+    pub fn retry_space(&self, c: &Connection, space: i64) -> Result<(), DbError> {
+        for id in self.ids() {
+            let here: bool = c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM entries WHERE id = ?1 AND space_id = ?2)",
+                [id, space],
+                |r| r.get(0),
+            )?;
+            if here {
+                self.retry(id);
+            }
+        }
+        Ok(())
+    }
+
+    fn put(&self, id: i64, blob: [u8; 32], why: Why) {
+        self.lock().insert(id, Wait { blob, why });
+    }
+
+    /// Nimmt heraus, was wieder versucht werden kann oder nicht mehr offen ist.
+    fn release(&self, c: &Connection, quota: Quota) -> Result<(), DbError> {
+        let all = self.lock().clone();
+        let mut used = HashMap::new();
+        for (id, wait) in all {
+            let open: bool = c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM entries e JOIN blobs b ON b.id = e.blob_id \
+                 WHERE e.id = ?1 AND b.name = ?2 AND e.parts_done = 0)",
+                params![id, wait.blob],
+                |r| r.get(0),
+            )?;
+            let still = open
+                && match wait.why {
+                    Why::Until(t) => Instant::now() < t,
+                    Why::Quota { user, add } => {
+                        let used = match used.get(&user) {
+                            Some(u) => *u,
+                            None => *used.entry(user).or_insert(quota::usage(c, user)?),
+                        };
+                        quota::fits(used, quota, add).is_err()
+                    }
+                };
+            if !still {
+                self.retry(id);
+            }
+        }
+        Ok(())
+    }
+
+    fn ids(&self) -> Vec<i64> {
+        self.lock().keys().copied().collect()
+    }
+}
 
 /// Nachricht, deren Anhänge noch fehlen.
 struct Mail {
@@ -130,8 +231,18 @@ pub async fn fill(db: &Db, x: &Extractor) -> usize {
         return 0;
     };
     let mut created = 0;
+    // Nur einmal je Durchgang: Was hier wieder drankommt und erneut scheitert,
+    // wartet bis zum nächsten.
+    let again = db.clone();
+    let released = db
+        .call(move |c| again.waiting_parts().release(c, again.quota()))
+        .await;
+    if let Err(e) = released {
+        tracing::error!(error = %e, "Anhänge: DB-Fehler");
+        return 0;
+    }
     loop {
-        let skip = SKIPPED.lock().map(|s| s.clone()).unwrap_or_default();
+        let skip = db.waiting_parts().ids();
         let mail = match db.call(move |c| next(c, &skip)).await {
             Ok(Some(m)) => m,
             Ok(None) => break,
@@ -140,6 +251,9 @@ pub async fn fill(db: &Db, x: &Extractor) -> usize {
                 break;
             }
         };
+        let space = mail.space;
+        let wait = |id: i64, why: Why| db.waiting_parts().put(id, mail.stored.name, why);
+        let later = || Why::Until(Instant::now() + RETRY_AFTER);
         let (id, user) = match (mail.user, mail.nested) {
             (Some(u), false) => (mail.id, u),
             // Konto gelöscht oder selbst ein Anhang: nicht zerlegen.
@@ -155,7 +269,7 @@ pub async fn fill(db: &Db, x: &Extractor) -> usize {
             Ok(d) => d,
             Err(e) => {
                 tracing::warn!(error = %e, "Anhänge: Datei nicht lesbar");
-                skip_for_now(id);
+                wait(id, later());
                 continue;
             }
         };
@@ -170,8 +284,8 @@ pub async fn fill(db: &Db, x: &Extractor) -> usize {
                 tracing::error!(error = %e, "Anhänge: Hilfsprozess nicht startbar");
                 break;
             }
-            Err(ExtractError::Timeout) => {
-                skip_for_now(id);
+            Err(ExtractError::Timeout | ExtractError::Killed) => {
+                wait(id, later());
                 continue;
             }
             Err(e) => {
@@ -188,7 +302,6 @@ pub async fn fill(db: &Db, x: &Extractor) -> usize {
                 "Anhänge: eingebettete oder zu große Teile nicht übernommen"
             );
         }
-        let space = mail.space;
         match store_parts(db, id, space, user, parts.files).await {
             Ok(Stored::All(n)) => created += n,
             Ok(Stored::Stopped(n)) => {
@@ -208,21 +321,22 @@ pub async fn fill(db: &Db, x: &Extractor) -> usize {
                     .await;
                 match moved {
                     Ok(true) => {
-                        skip_for_now(id);
+                        wait(id, Why::Until(Instant::now()));
                         continue;
                     }
                     Ok(false) => {}
                     Err(_) => break,
                 }
             }
-            Err(StoreError::Full(_)) => {
+            Ok(Stored::NoRoom { created: n, add }) => {
+                created += n;
                 tracing::info!("Anhänge: Kontingent des Kontos reicht nicht");
-                skip_for_now(id);
+                wait(id, Why::Quota { user, add });
                 continue;
             }
             Err(e) => {
                 tracing::error!(error = %e, "Anhänge: Ablegen fehlgeschlagen");
-                skip_for_now(id);
+                wait(id, later());
                 continue;
             }
         }
@@ -233,18 +347,15 @@ pub async fn fill(db: &Db, x: &Extractor) -> usize {
     created
 }
 
-fn skip_for_now(id: i64) {
-    if let Ok(mut s) = SKIPPED.lock() {
-        s.push(id);
-    }
-}
-
 /// Ergebnis von [`store_parts`].
 enum Stored {
     /// Alle Anhänge liegen ab (Zahl neuer Einträge).
     All(usize),
     /// Abgebrochen, weil ein Eintrag nicht angelegt werden durfte.
     Stopped(usize),
+    /// Kontingent reicht nicht für die übrigen, die `add` brauchen. Angelegt
+    /// ist nur dann schon etwas, wenn der Platz währenddessen ausging.
+    NoRoom { created: usize, add: Usage },
 }
 
 /// Anhänge, die unter der Nachricht noch fehlen, jeder Inhalt nur einmal.
@@ -277,14 +388,18 @@ async fn store_parts(
     let files = missing(db, mail, files).await?;
     // Alle oder keiner: Halb abgelegt kämen Anhänge wieder, die jemand gelöscht
     // hat, um Platz für den Rest zu machen.
-    let add = Usage {
+    let mut add = Usage {
         bytes: files.iter().map(|p| p.data.len() as u64).sum(),
         entries: files.len() as u64,
     };
     let quota = db.quota();
-    db.call(move |c| quota::check(c, user, quota, add))
+    if db
+        .call(move |c| quota::check(c, user, quota, add))
         .await?
-        .map_err(StoreError::Full)?;
+        .is_err()
+    {
+        return Ok(Stored::NoRoom { created: 0, add });
+    }
     let mut created = 0;
     for part in files {
         let file_name = entries::normalize_file_name(&part.name).unwrap_or_else(|| "Anhang".into());
@@ -304,11 +419,17 @@ async fn store_parts(
             place: None,
             parent: Some(mail),
         };
-        match entries::store_file(db, user, new, &part.data[..], MAX_FILE).await? {
-            Ok(_) => created += 1,
+        match entries::store_file(db, user, new, &part.data[..], MAX_FILE).await {
+            Ok(Ok(_)) => {
+                created += 1;
+                add.bytes = add.bytes.saturating_sub(part.data.len() as u64);
+                add.entries = add.entries.saturating_sub(1);
+            }
             // Recht „Schreiben“ weg, oder die Nachricht ist inzwischen weg,
             // „top secret“ oder verschoben: nichts weiter ablegen.
-            Err(_) => return Ok(Stored::Stopped(created)),
+            Ok(Err(_)) => return Ok(Stored::Stopped(created)),
+            Err(StoreError::Full(_)) => return Ok(Stored::NoRoom { created, add }),
+            Err(e) => return Err(e),
         }
     }
     Ok(Stored::All(created))
@@ -517,13 +638,29 @@ pub(crate) mod tests {
             .call(move |c| Ok(quota::usage(c, anna)?.entries))
             .await
             .unwrap();
-        let tight = db.clone().with_quota(quota::Quota {
+        let tight = db.clone().with_quota(Quota {
             bytes: MAX_FILE,
             entries: entries + 1,
         });
         assert_eq!(fill(&tight, &x).await, 0);
         let rel = db.call(move |c| related(c, full)).await.unwrap();
         assert!(rel.children.is_empty());
+        // Sie wartet auch im nächsten Durchgang, bis der Platz für beide reicht.
+        assert_eq!(fill(&tight, &x).await, 0);
+        let blob: [u8; 32] = db
+            .call(move |c| {
+                Ok(c.query_row(
+                    "SELECT b.name FROM entries e JOIN blobs b ON b.id = e.blob_id WHERE e.id = ?1",
+                    [full],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let why = tight.waiting_parts().why(full, &blob);
+        assert!(matches!(why, Some(Why::Quota { user, .. }) if user == anna));
+        assert_eq!(fill(&db, &x).await, 2);
+        assert!(db.waiting_parts().why(full, &blob).is_none());
 
         // Geheime Nachricht: nie zerlegt; Bob ohne Schreibrecht: nichts abgelegt.
         let counts = db
@@ -638,5 +775,55 @@ pub(crate) mod tests {
             (2, 2),
             "nur die zwei Anhänge, nichts darunter"
         );
+    }
+
+    #[tokio::test]
+    async fn waiting_mails_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path(), &MasterKey::from_derived(&[7; 32])).unwrap();
+        db.call(|c| {
+            let anna = users::create(c, "anna", "Anna", "$argon2id$dummy-hash-xx", false)?;
+            let space = spaces::create_shared(c, anna, "Post")?.unwrap();
+            let other = spaces::create_shared(c, anna, "Rest")?.unwrap();
+            for (id, space) in [(1, space), (2, space), (3, other), (4, space)] {
+                let name = [u8::try_from(id).unwrap(); 32];
+                c.execute(
+                    "INSERT INTO blobs VALUES (?1, ?2, ?2, 1, 0)",
+                    params![id, name],
+                )?;
+                c.execute(
+                    "INSERT INTO entries (id, space_id, kind, title, blob_id, created_by, \
+                     created_at, updated_at) VALUES (?1, ?2, 'file', 'x', ?1, ?3, 0, 0)",
+                    [id, space, anna],
+                )?;
+            }
+            let w = Waiting::default();
+            let now = Instant::now();
+            let ids = |w: &Waiting| {
+                let mut ids = w.ids();
+                ids.sort_unstable();
+                ids
+            };
+            w.put(1, [1; 32], Why::Until(now));
+            for id in 2..=3 {
+                w.put(i64::from(id), [id; 32], Why::Until(now + RETRY_AFTER));
+            }
+            // Nummer neu vergeben, und Eintrag gibt es nicht mehr.
+            w.put(4, [9; 32], Why::Until(now + RETRY_AFTER));
+            w.put(99, [9; 32], Why::Until(now + RETRY_AFTER));
+            assert!(w.why(4, &[9; 32]).is_some());
+            assert!(w.why(4, &[4; 32]).is_none());
+            w.release(c, Quota::default())?;
+            assert_eq!(ids(&w), [2, 3]);
+            // Es zählt der Bereich, in dem die Nachricht jetzt liegt.
+            c.execute("UPDATE entries SET space_id = ?1 WHERE id = 2", [other])?;
+            w.retry_space(c, space)?;
+            assert_eq!(ids(&w), [2, 3]);
+            w.retry_space(c, other)?;
+            assert!(ids(&w).is_empty());
+            Ok(())
+        })
+        .await
+        .unwrap();
     }
 }

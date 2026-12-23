@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # Knowledgebase – Container-Image.
-# Basis-Images per SHA-256-Digest fixiert; Aktualisierung per PR (Dependabot).
+# Basis-Images per SHA-256-Digest fixiert; Vor jedem Release von Hand aktualisieren.
 
 # ---------- Bauen ----------
 FROM rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS build

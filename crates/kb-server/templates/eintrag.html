@@ -126,15 +126,20 @@
 
 {% include "tags_card.html" %}
 
-{%- if !related.children.is_empty() %}
+{%- if parts_hint.is_some() || !related.children.is_empty() %}
 <section class="card">
   <h2>Anhänge</h2>
+  {%- if let Some(hint) = parts_hint %}
+  <p>{{ hint }}</p>
+  {%- endif %}
+  {%- if !related.children.is_empty() %}
   <ul class="plain-list">
     {%- for (cid, ctitle) in related.children %}
     <li><a href="/eintrag/{{ cid }}">{{ ctitle }}</a></li>
     {%- endfor %}
   </ul>
   <p class="hint">Jeder Anhang ist ein eigener Eintrag im selben Bereich und Ordner.</p>
+  {%- endif %}
 </section>
 {%- endif %}
 

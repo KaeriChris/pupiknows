@@ -138,8 +138,8 @@ async fn render(db: &Db, x: &Extractor, stored: &Stored) -> Rendered {
                 tracing::error!(error = %e, "Vorschau: Hilfsprozess nicht startbar");
                 return Rendered::Retry;
             }
-            Err(ExtractError::Timeout) => {
-                tracing::warn!("Vorschau: Zeitlimit, später erneut");
+            Err(e @ (ExtractError::Timeout | ExtractError::Killed)) => {
+                tracing::warn!(error = %e, "Vorschau: später erneut");
                 return Rendered::Skip;
             }
             Err(e) => {

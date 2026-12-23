@@ -1,38 +1,56 @@
-//! Eigene Accept-Schleife: TCP-Filter nach Netz, Verbindungs-Limit, Zeitlimits,
-//! sauberes Herunterfahren.
+//! Eigene Accept-Schleife: TCP-Filter nach Netz, Verbindungs-Limits (insgesamt
+//! und je Adresse), Zeitlimits, sauberes Herunterfahren.
 
 use std::{
+    collections::HashMap,
+    convert::Infallible,
     io,
-    net::SocketAddr,
-    pin::Pin,
-    sync::Arc,
+    net::{IpAddr, SocketAddr},
+    pin::{Pin, pin},
+    sync::{Arc, Mutex, PoisonError},
     task::{Context, Poll, ready},
     time::Duration,
 };
 
-use axum::{Router, extract::ConnectInfo};
+use axum::{
+    Router,
+    body::{Body, Bytes},
+    extract::ConnectInfo,
+};
+use http_body::{Frame, SizeHint};
 use hyper::body::Incoming;
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
-    server::{conn::auto::Builder, graceful::GracefulShutdown},
+    server::{conn::auto::Builder, graceful::GracefulConnection},
     service::TowerToHyperService,
 };
+use ipnet::IpNet;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpListener,
-    sync::Semaphore,
-    time::Sleep,
+    sync::{Semaphore, watch},
+    time::{Instant, Sleep},
 };
-use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
-use crate::net::SharedPolicy;
+use crate::{net::SharedPolicy, tls::SharedAcceptor};
 
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// So lange darf ein Client gesendete Daten nicht abnehmen, bevor die
 /// Verbindung endet und ihren Platz frei gibt.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Nach so langer Zeit ohne Anfrage endet eine Verbindung.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// So lange darf eine untätige Verbindung brauchen, um sich zu verabschieden.
+const CLOSE_GRACE: Duration = Duration::from_secs(10);
+/// Größtes Stück einer Antwort auf einmal. Hyper nimmt Stücke ganz an, bevor
+/// sie gesendet sind; eine Antwort am Stück gälte sofort als fertig.
+const MAX_CHUNK: usize = 32 * 1024;
+/// So viel einer HTTP/2-Antwort darf gepuffert sein.
+const MAX_SEND_BUF: usize = 128 * 1024;
+/// Abgewiesene Verbindungen kommen höchstens so oft ins Log.
+const REFUSED_LOG: Duration = Duration::from_secs(60);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(15);
 const MAX_HEADER_BUF: usize = 64 * 1024;
 /// Dasselbe als `u32` für HTTP/2 (passt sicher).
@@ -43,12 +61,16 @@ pub async fn serve(
     listener: TcpListener,
     router: Router,
     policy: SharedPolicy,
-    tls: Option<TlsAcceptor>,
+    tls: Option<SharedAcceptor>,
     max_connections: usize,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let limit = Arc::new(Semaphore::new(max_connections));
-    let graceful = GracefulShutdown::new();
+    let peers = Peers::new(per_peer(max_connections));
+    let mut refused = Refused::default();
+    // Der Wert sagt den Verbindungen, dass Schluss ist; sind alle Empfänger
+    // weg, sind alle Verbindungen zu Ende.
+    let (stop, stopped) = watch::channel(false);
     let mut builder = Builder::new(TokioExecutor::new());
     builder
         .http1()
@@ -60,6 +82,7 @@ pub async fn serve(
         .timer(TokioTimer::new())
         .max_concurrent_streams(64)
         .max_header_list_size(MAX_HEADER_LIST)
+        .max_send_buf_size(MAX_SEND_BUF)
         .keep_alive_interval(Some(Duration::from_secs(30)));
 
     tokio::pin!(shutdown);
@@ -90,24 +113,44 @@ pub async fn serve(
             drop(stream);
             continue;
         }
+        // Ein einzelner Rechner darf nicht alle Plätze belegen. Hinter einem
+        // eingetragenen Proxy stehen viele, dort zählt nur die Gesamtzahl.
+        let place = if policy.shared_peer(peer.ip()) {
+            None
+        } else {
+            let Some(p) = peers.enter(peer.ip()) else {
+                if let Some(n) = refused.count() {
+                    tracing::warn!(peer = %peer.ip(), abgewiesen = n, "Zu viele Verbindungen von einer Adresse, getrennt");
+                }
+                drop(stream);
+                continue;
+            };
+            Some(p)
+        };
         let _ = stream.set_nodelay(true);
         let stream = WriteTimeout::new(stream, WRITE_TIMEOUT);
 
-        let svc = router
-            .clone()
-            .map_request(move |mut req: hyper::Request<Incoming>| {
-                req.extensions_mut().insert(ConnectInfo::<SocketAddr>(peer));
-                req
-            });
+        let activity = Activity::default();
+        let running = activity.subscribe();
+        let router = router.clone();
+        let svc = tower::service_fn(move |mut req: hyper::Request<Incoming>| {
+            req.extensions_mut().insert(ConnectInfo::<SocketAddr>(peer));
+            let busy = activity.begin();
+            let answer = router.clone().oneshot(req);
+            async move {
+                let res = answer.await?;
+                Ok::<_, Infallible>(res.map(|inner| Body::new(BusyBody::new(inner, busy))))
+            }
+        });
         let svc = TowerToHyperService::new(svc);
         let builder = builder.clone();
-        let tls = tls.clone();
-        let watcher = graceful.watcher();
+        let tls = tls.as_ref().map(SharedAcceptor::current);
+        let stopped = stopped.clone();
         tokio::spawn(async move {
             let result = match tls {
                 None => {
                     let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), svc);
-                    watcher.watch(conn.into_owned()).await
+                    drive(conn, running, IDLE_TIMEOUT, stopped).await
                 }
                 Some(acceptor) => {
                     // Handshake im eigenen Task mit Zeitlimit: langsame Clients blockieren nichts.
@@ -126,25 +169,251 @@ pub async fn serve(
                     };
                     let conn =
                         builder.serve_connection_with_upgrades(TokioIo::new(tls_stream), svc);
-                    watcher.watch(conn.into_owned()).await
+                    drive(conn, running, IDLE_TIMEOUT, stopped).await
                 }
             };
             if let Err(e) = result {
                 tracing::debug!(peer = %peer.ip(), error = %e, "Verbindung beendet mit Fehler");
             }
+            drop(place);
             drop(permit);
         });
     }
 
     drop(listener);
     tracing::info!("Fahre herunter, warte auf offene Verbindungen");
-    if tokio::time::timeout(SHUTDOWN_GRACE, graceful.shutdown())
+    drop(stopped);
+    let _ = stop.send(true);
+    if tokio::time::timeout(SHUTDOWN_GRACE, stop.closed())
         .await
         .is_err()
     {
         tracing::warn!("Nicht alle Verbindungen rechtzeitig beendet");
     }
     Ok(())
+}
+
+/// Bedient eine Verbindung bis zum Ende. Ist sie untätig oder fährt der Server
+/// herunter, nimmt sie nichts Neues mehr an; Laufendes geht zu Ende. `stopped`
+/// lebt bis zum Schluss, darauf wartet der Server beim Herunterfahren.
+async fn drive<C: GracefulConnection>(
+    conn: C,
+    running: watch::Receiver<usize>,
+    limit: Duration,
+    mut stopped: watch::Receiver<bool>,
+) -> Result<(), C::Error> {
+    let mut conn = pin!(conn);
+    let stop = tokio::select! {
+        r = conn.as_mut() => return r,
+        () = idle(running.clone(), limit) => false,
+        _ = stopped.wait_for(|s| *s) => true,
+    };
+    conn.as_mut().graceful_shutdown();
+    if stop {
+        // Wie lange das dauern darf, begrenzt der Server für alle zusammen.
+        return conn.await;
+    }
+    // HTTP/2 wartet dabei auf eine Antwort des Clients. Bleibt sie aus, wird
+    // die Verbindung getrennt.
+    tokio::select! {
+        r = conn => r,
+        () = idle(running, limit.min(CLOSE_GRACE)) => Ok(()),
+    }
+}
+
+/// Höchstzahl je Adresse: ein Viertel aller Plätze, aber genug für einen Browser.
+fn per_peer(max_connections: usize) -> usize {
+    (max_connections / 4).max(8).min(max_connections)
+}
+
+/// Offene Verbindungen je Adresse, bei IPv6 zusätzlich je /64: Dort hat ein
+/// Rechner beliebig viele Adressen. Das /64 darf doppelt so viele haben, weil
+/// sich meist ein ganzes Heimnetz eines teilt.
+#[derive(Clone)]
+struct Peers {
+    open: Arc<Mutex<HashMap<IpNet, usize>>>,
+    max: usize,
+}
+
+impl Peers {
+    fn new(max: usize) -> Self {
+        Self {
+            open: Arc::default(),
+            max,
+        }
+    }
+
+    /// Belegt einen Platz; `None`, wenn die Adresse schon alle hat.
+    fn enter(&self, ip: IpAddr) -> Option<PeerPlace> {
+        let ip = ip.to_canonical();
+        let mut nets = vec![(IpNet::from(ip), self.max)];
+        if ip.is_ipv6()
+            && let Ok(net) = IpNet::new(ip, 64)
+        {
+            nets.push((net.trunc(), self.max * 2));
+        }
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if nets
+            .iter()
+            .any(|(net, max)| open.get(net).is_some_and(|n| n >= max))
+        {
+            return None;
+        }
+        let nets: Vec<IpNet> = nets.into_iter().map(|(net, _)| net).collect();
+        for net in &nets {
+            *open.entry(*net).or_default() += 1;
+        }
+        Some(PeerPlace {
+            peers: self.clone(),
+            nets,
+        })
+    }
+}
+
+/// Platz einer Verbindung, frei beim Verwerfen.
+struct PeerPlace {
+    peers: Peers,
+    nets: Vec<IpNet>,
+}
+
+impl Drop for PeerPlace {
+    fn drop(&mut self) {
+        let mut open = self
+            .peers
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for net in &self.nets {
+            if let Some(n) = open.get_mut(net) {
+                *n -= 1;
+                if *n == 0 {
+                    open.remove(net);
+                }
+            }
+        }
+    }
+}
+
+/// Zählt abgewiesene Verbindungen, damit sie das Log nicht füllen.
+#[derive(Default)]
+struct Refused {
+    count: u64,
+    logged: Option<Instant>,
+}
+
+impl Refused {
+    /// Zählt eine; `Some` mit der Zahl seit der letzten Meldung, wenn wieder
+    /// eine fällig ist.
+    fn count(&mut self) -> Option<u64> {
+        self.count += 1;
+        if self.logged.is_some_and(|t| t.elapsed() < REFUSED_LOG) {
+            return None;
+        }
+        self.logged = Some(Instant::now());
+        Some(std::mem::take(&mut self.count))
+    }
+}
+
+/// Zählt die laufenden Anfragen einer Verbindung.
+#[derive(Clone)]
+struct Activity(Arc<watch::Sender<usize>>);
+
+impl Default for Activity {
+    fn default() -> Self {
+        Self(Arc::new(watch::Sender::new(0)))
+    }
+}
+
+impl Activity {
+    fn subscribe(&self) -> watch::Receiver<usize> {
+        self.0.subscribe()
+    }
+
+    /// Eine Anfrage läuft, bis der Rückgabewert verworfen wird.
+    fn begin(&self) -> Busy {
+        self.0.send_modify(|n| *n += 1);
+        Busy(self.clone())
+    }
+}
+
+struct Busy(Activity);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|n| *n -= 1);
+    }
+}
+
+/// Fertig, sobald `limit` lang keine Anfrage lief. PING-Rahmen und Ähnliches
+/// zählen nicht, sonst ließe sich ein Platz damit beliebig lange halten.
+async fn idle(mut running: watch::Receiver<usize>, limit: Duration) {
+    loop {
+        if running.wait_for(|n| *n == 0).await.is_err() {
+            return;
+        }
+        // Jede Änderung heißt: Es kam eine Anfrage, also von vorn.
+        if tokio::time::timeout(limit, running.changed())
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// Antwortkörper, der die Anfrage bis zum letzten Stück als laufend zählt.
+struct BusyBody {
+    inner: Body,
+    /// Rest eines großen Stücks.
+    rest: Bytes,
+    _busy: Busy,
+}
+
+impl BusyBody {
+    fn new(inner: Body, busy: Busy) -> Self {
+        Self {
+            inner,
+            rest: Bytes::new(),
+            _busy: busy,
+        }
+    }
+}
+
+impl http_body::Body for BusyBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        if self.rest.is_empty() {
+            match ready!(Pin::new(&mut self.inner).poll_frame(cx)) {
+                Some(Ok(frame)) => match frame.into_data() {
+                    Ok(data) => self.rest = data,
+                    Err(other) => return Poll::Ready(Some(Ok(other))),
+                },
+                end => return Poll::Ready(end),
+            }
+        }
+        let n = self.rest.len().min(MAX_CHUNK);
+        Poll::Ready(Some(Ok(Frame::data(self.rest.split_to(n)))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.rest.is_empty() && self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        let rest = self.rest.len() as u64;
+        let inner = self.inner.size_hint();
+        let mut all = SizeHint::new();
+        all.set_lower(inner.lower().saturating_add(rest));
+        if let Some(upper) = inner.upper() {
+            all.set_upper(upper.saturating_add(rest));
+        }
+        all
+    }
 }
 
 /// Verbindung, die mit einem Fehler endet, wenn der Client so lange nichts
@@ -265,5 +534,122 @@ mod tests {
         let _client = read.await.unwrap();
         let e = server.write_all(&[1; 4096]).await.unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn places_per_address() {
+        assert_eq!(per_peer(256), 64);
+        assert_eq!(per_peer(16), 8);
+        assert_eq!(per_peer(2), 2);
+        let peers = Peers::new(2);
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let a = peers.enter(ip("192.168.1.2")).unwrap();
+        // Dieselbe Adresse, als IPv6 geschrieben.
+        let _b = peers.enter(ip("::ffff:192.168.1.2")).unwrap();
+        assert!(peers.enter(ip("192.168.1.2")).is_none());
+        let c = peers.enter(ip("192.168.1.3")).unwrap();
+        drop(a);
+        assert!(peers.enter(ip("192.168.1.2")).is_some());
+        drop(c);
+        assert_eq!(peers.open.lock().unwrap().len(), 1);
+        // IPv6: Ein Rechner sperrt die anderen in seinem /64 nicht aus, das
+        // ganze /64 hat aber auch eine Grenze.
+        let _d = [(); 2].map(|()| peers.enter(ip("fd00::1")).unwrap());
+        assert!(peers.enter(ip("fd00::1")).is_none());
+        let _e = [(); 2].map(|()| peers.enter(ip("fd00::2")).unwrap());
+        assert!(peers.enter(ip("fd00::3")).is_none());
+        assert!(peers.enter(ip("fd00:0:0:1::3")).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refused_connections_do_not_fill_the_log() {
+        let mut refused = Refused::default();
+        assert_eq!(refused.count(), Some(1));
+        for _ in 0..1000 {
+            assert_eq!(refused.count(), None);
+        }
+        tokio::time::sleep(REFUSED_LOG).await;
+        assert_eq!(refused.count(), Some(1001));
+    }
+
+    /// Eine große Antwort am Stück zählt als laufend, bis der Rest abgeholt ist.
+    #[tokio::test]
+    async fn large_answers_stay_busy_until_taken() {
+        use http_body::Body as _;
+
+        let data = Bytes::from(vec![7; 3 * MAX_CHUNK + 5]);
+        let activity = Activity::default();
+        let running = activity.subscribe();
+        let mut body = Box::pin(BusyBody::new(data.clone().into(), activity.begin()));
+        let mut got = Vec::new();
+        while !body.is_end_stream() {
+            assert_eq!(*running.borrow(), 1);
+            let left = (data.len() - got.len()) as u64;
+            assert_eq!(body.size_hint().exact(), Some(left));
+            let frame = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await;
+            let part = frame.unwrap().unwrap().into_data().unwrap();
+            assert!(part.len() <= MAX_CHUNK);
+            got.extend_from_slice(&part);
+        }
+        assert_eq!(got, data);
+        drop(body);
+        assert_eq!(*running.borrow(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_waits_for_running_requests() {
+        let limit = Duration::from_secs(120);
+        let activity = Activity::default();
+        let start = Instant::now();
+        let idle = tokio::spawn(idle(activity.subscribe(), limit));
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        let long = activity.begin();
+        tokio::time::sleep(Duration::from_secs(1000)).await;
+        // Kurze Anfrage nebenher ändert nichts.
+        drop(activity.begin());
+        assert!(!idle.is_finished());
+        drop(long);
+        idle.await.unwrap();
+        assert_eq!(start.elapsed().as_secs(), 1220);
+    }
+
+    /// Echte HTTP/2-Verbindung: läuft eine Anfrage, bleibt sie offen; danach
+    /// endet sie von selbst, ohne dass der Client etwas tut.
+    #[tokio::test]
+    async fn idle_connection_is_closed_after_the_answer() {
+        let (server, mut client) = tokio::io::duplex(64 * 1024);
+        let activity = Activity::default();
+        let running = activity.subscribe();
+        let busy = activity.begin();
+        let svc = tower::service_fn(|_: hyper::Request<Incoming>| async {
+            Ok::<_, Infallible>(hyper::Response::new(Body::empty()))
+        });
+        let (_stop, stopped) = watch::channel(false);
+        let conn = tokio::spawn(async move {
+            let builder = Builder::new(TokioExecutor::new());
+            let conn = builder.serve_connection_with_upgrades(
+                TokioIo::new(server),
+                TowerToHyperService::new(svc),
+            );
+            drive(conn, running, Duration::from_millis(100), stopped)
+                .await
+                .is_ok()
+        });
+        // Nur Vorspann und leere SETTINGS, keine Anfrage.
+        client
+            .write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!conn.is_finished());
+        drop(busy);
+        let mut rest = Vec::new();
+        let end = client.read_to_end(&mut rest);
+        tokio::time::timeout(Duration::from_secs(10), end)
+            .await
+            .unwrap()
+            .unwrap();
+        drop(client);
+        conn.await.unwrap();
     }
 }
