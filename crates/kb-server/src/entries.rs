@@ -17,6 +17,7 @@ use crate::{
     blobs::{BlobError, Stored},
     db::{Db, DbError},
     folders::{self, Refusal},
+    quota::{self, Full, Quota, Usage},
     spaces::{self, Denied, Role},
     token,
 };
@@ -372,17 +373,40 @@ pub struct Added {
     pub unfiled: bool,
 }
 
+/// Warum eine Datei nicht eingetragen wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// Kein Zugriff.
+    Denied(Denied),
+    /// Kontingent des Kontos erreicht.
+    Full(Full),
+}
+
+impl From<Denied> for Refused {
+    fn from(d: Denied) -> Self {
+        Self::Denied(d)
+    }
+}
+
 /// Schreibt den Eintrag zu einer fertig abgelegten Datei. Prüft „Schreiben“ im
-/// Zielbereich in derselben Transaktion.
+/// Zielbereich und das Kontingent in derselben Transaktion.
 pub fn insert_file(
     c: &mut Connection,
     user: i64,
     f: &NewFile,
     s: &Stored,
-) -> Result<Result<Added, Denied>, DbError> {
+    quota: Quota,
+) -> Result<Result<Added, Refused>, DbError> {
     let tx = c.transaction()?;
     if let Err(d) = spaces::require(&tx, user, f.space_id, Role::Write)? {
-        return Ok(Err(d));
+        return Ok(Err(d.into()));
+    }
+    let add = Usage {
+        bytes: s.size,
+        entries: 1,
+    };
+    if let Err(full) = quota::check(&tx, user, quota, add)? {
+        return Ok(Err(Refused::Full(full)));
     }
     let dups = duplicates(&tx, user, &s.sha256)?;
     let now = token::now();
@@ -422,7 +446,7 @@ pub fn insert_file(
                 .optional()?;
             match row {
                 Some(r) => Some(r),
-                None => return Ok(Err(Denied::NotFound)),
+                None => return Ok(Err(Denied::NotFound.into())),
             }
         }
         None => None,
@@ -496,6 +520,8 @@ pub enum StoreError {
     Db(DbError),
     /// Ablage.
     Blob(BlobError),
+    /// Kontingent des Kontos erreicht.
+    Full(Full),
 }
 
 impl std::fmt::Display for StoreError {
@@ -503,6 +529,7 @@ impl std::fmt::Display for StoreError {
         match self {
             Self::Db(e) => e.fmt(f),
             Self::Blob(e) => e.fmt(f),
+            Self::Full(_) => f.write_str("Kontingent des Kontos erreicht"),
         }
     }
 }
@@ -532,17 +559,39 @@ pub async fn store_file(
     max: u64,
 ) -> Result<Result<Added, Denied>, StoreError> {
     let space = f.space_id;
-    if let Err(d) = db
-        .call(move |c| spaces::require(c, user, space, Role::Write))
-        .await?
-    {
-        return Ok(Err(d));
-    }
-    let pending = db.blobs().write(input, max).await?;
+    let quota = db.quota();
+    // Vorab, damit niemand mehr überträgt, als noch passt. Genau geprüft wird
+    // beim Eintragen.
+    let ready = db
+        .call(move |c| {
+            if let Err(d) = spaces::require(c, user, space, Role::Write)? {
+                return Ok(Err(d.into()));
+            }
+            let add = Usage {
+                bytes: 0,
+                entries: 1,
+            };
+            if let Err(full) = quota::check(c, user, quota, add)? {
+                return Ok(Err(Refused::Full(full)));
+            }
+            Ok(Ok(quota.bytes.saturating_sub(quota::usage(c, user)?.bytes)))
+        })
+        .await?;
+    let left = match ready {
+        Ok(left) => left,
+        Err(Refused::Denied(d)) => return Ok(Err(d)),
+        Err(Refused::Full(full)) => return Err(StoreError::Full(full)),
+    };
+    let pending = match db.blobs().write(input, max.min(left)).await {
+        Err(BlobError::TooLarge) if left < max => return Err(StoreError::Full(Full::Bytes)),
+        r => r?,
+    };
     let blobs = db.blobs();
     let guard = blobs.lock().await;
     let (stored, created) = blobs.finish(&guard, pending).await?;
-    let res = db.call(move |c| insert_file(c, user, &f, &stored)).await;
+    let res = db
+        .call(move |c| insert_file(c, user, &f, &stored, quota))
+        .await;
     if created && !matches!(res, Ok(Ok(_))) {
         // Rechte inzwischen entzogen oder DB-Fehler: die eben abgelegte Datei
         // wegräumen, sofern sie keine DB-Zeile hat. Fehler dabei nur protokollieren,
@@ -563,7 +612,11 @@ pub async fn store_file(
             tracing::error!(error = %e, "Dateiablage: Aufräumen nach Fehler fehlgeschlagen");
         }
     }
-    Ok(res?)
+    match res? {
+        Ok(added) => Ok(Ok(added)),
+        Err(Refused::Denied(d)) => Ok(Err(d)),
+        Err(Refused::Full(full)) => Err(StoreError::Full(full)),
+    }
 }
 
 /// Ein Eintrag, wenn `user` im Bereich mindestens `need` darf.
@@ -1743,10 +1796,10 @@ mod tests {
         drop(g);
         let f = file(w.shared, "x");
         let r = db
-            .call(move |c| insert_file(c, w.bob, &f, &stored))
+            .call(move |c| insert_file(c, w.bob, &f, &stored, Quota::default()))
             .await
             .unwrap();
-        assert_eq!(r.unwrap_err(), Denied::Forbidden);
+        assert_eq!(r.unwrap_err(), Refused::Denied(Denied::Forbidden));
         // Über store_file: Bob wird vorab abgewiesen, es entsteht nichts.
         let r = store_file(&db, w.bob, file(w.shared, "y"), &b"anders"[..], 100)
             .await
@@ -1755,6 +1808,53 @@ mod tests {
         // Die oben direkt abgelegte Datei ohne Zeile räumt sweep weg.
         assert_eq!(sweep(&db).await.unwrap(), 1);
         assert!(db.blobs().names_on_disk().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn quota_stops_files() {
+        let (_d, db) = setup();
+        let w = world(&db).await;
+        let db = db.with_quota(Quota {
+            bytes: 10,
+            entries: 2,
+        });
+        let put = |user, space, data: &'static [u8]| {
+            let db = db.clone();
+            async move { store_file(&db, user, file(space, "x"), data, 100).await }
+        };
+        put(w.anna, w.shared, b"123456").await.unwrap().unwrap();
+        // Zu groß für den Rest: nichts bleibt liegen.
+        let r = put(w.anna, w.shared, b"abcdef").await;
+        assert!(matches!(r, Err(StoreError::Full(Full::Bytes))));
+        assert_eq!(db.blobs().names_on_disk().await.unwrap().len(), 1);
+        put(w.anna, w.anna_private, b"1234").await.unwrap().unwrap();
+        // Höchstzahl erreicht, auch für leere Dateien.
+        let r = put(w.anna, w.shared, b"").await;
+        assert!(matches!(r, Err(StoreError::Full(Full::Entries))));
+        // Andere Konten merken davon nichts; gleiche Dateien zählen voll.
+        let own = db
+            .call(move |c| Ok(create_shared(c, w.eve, "Eves")?.unwrap()))
+            .await
+            .unwrap();
+        put(w.eve, own, b"123456").await.unwrap().unwrap();
+        let r = put(w.eve, own, b"123456").await;
+        assert!(matches!(r, Err(StoreError::Full(Full::Bytes))));
+        // Löschen macht wieder Platz.
+        let id = db
+            .call(move |c| {
+                Ok(c.query_row(
+                    "SELECT id FROM entries WHERE created_by = ?1 AND space_id = ?2",
+                    [w.anna, w.shared],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        db.call(move |c| delete(c, w.anna, id))
+            .await
+            .unwrap()
+            .unwrap();
+        put(w.anna, w.shared, b"654321").await.unwrap().unwrap();
     }
 
     #[tokio::test]

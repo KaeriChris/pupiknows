@@ -28,6 +28,11 @@ struct Entry {
 }
 
 impl Entry {
+    /// Lange kein neuer Versuch: zählt nicht mehr.
+    fn is_stale(&self, now: Instant) -> bool {
+        now.duration_since(self.last) >= FORGET_AFTER
+    }
+
     fn blocked_until(&self) -> Option<Instant> {
         let over = self.failures.checked_sub(FREE_ATTEMPTS + 1)?;
         let secs = 1u64.checked_shl(over.min(20)).unwrap_or(u64::MAX);
@@ -64,7 +69,7 @@ impl Throttle {
             return Err(w);
         }
         if map.len() >= MAX_ENTRIES {
-            map.retain(|_, e| now.duration_since(e.last) < FORGET_AFTER);
+            map.retain(|_, e| !e.is_stale(now));
         }
         for k in keys {
             if map.len() >= MAX_ENTRIES && !map.contains_key(*k) {
@@ -81,6 +86,9 @@ impl Throttle {
                 failures: 0,
                 last: now,
             });
+            if e.is_stale(now) {
+                e.failures = 0;
+            }
             e.failures = e.failures.saturating_add(1);
             e.last = now;
         }
@@ -148,6 +156,27 @@ mod tests {
             t.succeeded(&["user:x"], &["ip:9"]);
         }
         assert!(t.map.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn old_failures_are_forgotten() {
+        let old = Entry {
+            failures: 50,
+            last: Instant::now(),
+        };
+        assert!(!old.is_stale(old.last + FORGET_AFTER - Duration::from_secs(1)));
+        assert!(old.is_stale(old.last + FORGET_AFTER));
+        // Steht noch in der Tabelle, zählt aber wieder ab eins.
+        let Some(last) = Instant::now().checked_sub(FORGET_AFTER) else {
+            return; // Rechner läuft noch keinen Tag.
+        };
+        let t = Throttle::default();
+        t.map
+            .lock()
+            .unwrap()
+            .insert("ip:1".into(), Entry { last, ..old });
+        t.begin(&["ip:1"]).unwrap();
+        assert_eq!(t.map.lock().unwrap().get("ip:1").unwrap().failures, 1);
     }
 
     #[test]

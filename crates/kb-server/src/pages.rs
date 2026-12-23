@@ -163,6 +163,16 @@ struct UnlockPage<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "first_password.html")]
+struct FirstPasswordPage<'a> {
+    layout: Layout,
+    username: &'a str,
+    csrf: &'a str,
+    error: Option<&'a str>,
+    min_password: usize,
+}
+
+#[derive(Template)]
 #[template(path = "account.html")]
 struct AccountPage {
     layout: Layout,
@@ -267,6 +277,23 @@ pub fn setup(layout: Layout, v: setup::View, status: StatusCode) -> Response {
 /// Seite zum Entsperren.
 pub fn unlock(layout: Layout, error: Option<&str>, status: StatusCode) -> Response {
     with_status(render(&UnlockPage { layout, error }), status)
+}
+
+/// Erstes eigenes Passwort. Ohne Navigation, weil bis dahin nichts anderes geht.
+pub fn first_password(
+    state: &AppState,
+    current: &Current,
+    error: Option<&str>,
+    status: StatusCode,
+) -> Response {
+    let page = FirstPasswordPage {
+        layout: Layout::bare(state),
+        username: &current.user.username,
+        csrf: &current.csrf,
+        error,
+        min_password: password::MIN_CHARS,
+    };
+    with_status(render(&page), status)
 }
 
 /// Kontoseite.

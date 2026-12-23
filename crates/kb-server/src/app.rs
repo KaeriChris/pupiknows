@@ -243,7 +243,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/eintrag/{id}/regeln", post(regeln::reapply_entry))
         .route("/eintrag/{id}/regelwahl", post(regel_konflikte::answer))
         .route("/konto", get(account::page))
-        .route("/konto/passwort", post(account::change_password))
+        .route(
+            "/konto/passwort",
+            get(account::password_page).post(account::change_password),
+        )
         .route("/konto/sitzung-beenden", post(account::end_session))
         .route("/konto/name", post(account::change_name))
         .route(

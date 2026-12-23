@@ -651,6 +651,7 @@ async fn open_for_finish(state: &AppState, run: &Run) -> Result<Db, String> {
     tokio::task::spawn_blocking(move || create_vault_db(&data_dir, &v, &key))
         .await
         .map_err(|e| e.to_string())?
+        .map(|db| db.with_quota(state.config.quota))
 }
 
 /// Legt im Tresor-Modus Tresor-Datei und DB an. Gibt es die DB schon, wird
@@ -764,7 +765,7 @@ async fn try_unlock(state: &AppState, passphrase: Zeroizing<String>) -> Result<(
         Err(db::DbError::WrongKey) => return Err(UnlockError::Wrong),
         Err(e) => return Err(UnlockError::Other(e.to_string())),
     };
-    let needs_setup = activate(&state.store, db)
+    let needs_setup = activate(&state.store, db.with_quota(state.config.quota))
         .await
         .map_err(|e| UnlockError::Other(e.to_string()))?;
     if needs_setup {

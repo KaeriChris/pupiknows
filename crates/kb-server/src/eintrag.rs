@@ -903,10 +903,10 @@ pub async fn preview(
                 header::CONTENT_SECURITY_POLICY,
                 HeaderValue::from_static(FILE_CSP),
             );
-            // Kurz zwischenspeichern: Rechte können sich ändern.
+            // Inhalt eines Dokuments: nicht im Browser aufheben.
             h.insert(
                 header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=300"),
+                HeaderValue::from_static("private, no-store"),
             );
             res
         }

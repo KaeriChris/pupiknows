@@ -26,6 +26,14 @@ fn always_public(path: &str) -> bool {
     path == "/healthz" || path.starts_with("/static/")
 }
 
+/// Seite und Formular für ein eigenes Passwort.
+const PASSWORD_PATH: &str = "/konto/passwort";
+
+/// Was geht, solange noch das vom Admin gesetzte Passwort gilt.
+fn allowed_before_change(path: &str) -> bool {
+    matches!(path, PASSWORD_PATH | "/abmelden")
+}
+
 /// Prüft bei ändernden Anfragen, dass sie von der eigenen Seite kommen
 /// (Fetch Metadata, sonst `Origin`, OWASP CSRF Prevention).
 /// Ergänzt das Synchronizer-Token, ersetzt es nicht.
@@ -111,6 +119,9 @@ pub async fn gate(State(state): State<Arc<AppState>>, mut req: Request, next: Ne
             if admin_path && !current.user.is_admin {
                 tracing::warn!(user = %current.user.username, path = ?path, "Verwaltung ohne Admin-Rechte abgelehnt");
                 return pages::forbidden(&state, &current);
+            }
+            if current.must_change_password && !allowed_before_change(path) {
+                return redirect_or(get, PASSWORD_PATH, StatusCode::FORBIDDEN);
             }
             req.extensions_mut().insert(current);
             next.run(req).await
@@ -220,10 +231,11 @@ pub async fn login_submit(
         }
     };
     let (user, stored) = match found {
-        Some((u, h)) => (Some(u), Some(h)),
+        Some((u, p)) => (Some(u), Some(p)),
         None => (None, None),
     };
-    let verdict = password::verify(form.password.clone(), stored).await;
+    let version = stored.as_ref().map(|p| p.version);
+    let verdict = password::verify(form.password.clone(), stored.map(|p| p.hash)).await;
     let ip_text = ip.to_string();
 
     let (user, needs_rehash) = match (user, verdict) {
@@ -255,36 +267,54 @@ pub async fn login_submit(
         .throttle
         .succeeded(&[user_key.as_str()], &[ip_key.as_str()]);
 
-    if needs_rehash {
-        match password::hash(form.password.clone()).await {
-            Ok(h) => {
-                let id = user.id;
-                if let Err(e) = db
-                    .call(move |c| users::set_password_hash(c, id, &h, false))
-                    .await
-                {
-                    tracing::error!(error = %e, "Hash-Erneuerung fehlgeschlagen");
-                }
-            }
-            Err(e) => tracing::error!(error = %e, "Hash-Erneuerung fehlgeschlagen"),
-        }
-    }
+    let new_hash = if needs_rehash {
+        password::hash(form.password.clone())
+            .await
+            .inspect_err(|e| tracing::error!(error = %e, "Hash-Erneuerung fehlgeschlagen"))
+            .ok()
+    } else {
+        None
+    };
 
     let old_cookie = session::read_cookie(&headers);
     let ua = session::clean_user_agent(&headers);
     let uid = user.id;
     let created = db
         .call(move |c| {
+            let tx = c.transaction()?;
+            // Die Prüfung dauert: Wurde das Konto inzwischen gesperrt oder das
+            // Passwort geändert, gilt das alte nicht mehr.
+            if users::password_version(&tx, uid)? != version {
+                if users::get(&tx, uid)?.is_some() {
+                    users::record_attempt(&tx, uid, &ip_text, false)?;
+                    tx.commit()?;
+                }
+                return Ok(None);
+            }
+            if let Some(h) = &new_hash {
+                users::set_password_hash(&tx, uid, h, false)?;
+            }
             // Alte Sitzung dieses Browsers verwerfen (Session Fixation, ASVS 7.2.4).
             if let Some(raw) = old_cookie.as_deref().and_then(crate::token::unhex32) {
-                session::delete(c, &crate::token::sha256(&raw))?;
+                session::delete(&tx, &crate::token::sha256(&raw))?;
             }
-            users::record_attempt(c, uid, &ip_text, true)?;
-            session::create(c, uid, &ip_text, &ua)
+            users::record_attempt(&tx, uid, &ip_text, true)?;
+            let tok = session::create(&tx, uid, &ip_text, &ua)?;
+            tx.commit()?;
+            Ok(Some(tok))
         })
         .await;
     match created {
-        Ok(tok) => {
+        Ok(None) => {
+            tracing::warn!(client = %ip, user = ?user_key, "Anmeldung fehlgeschlagen");
+            pages::login(
+                layout,
+                &raw_name,
+                Some(LOGIN_FAILED),
+                StatusCode::UNAUTHORIZED,
+            )
+        }
+        Ok(Some(tok)) => {
             tracing::info!(client = %ip, user = %user.username, "Anmeldung erfolgreich");
             with_session_cookie(Redirect::to("/").into_response(), &tok, &state)
         }
@@ -354,6 +384,23 @@ mod tests {
             m.insert(*k, HeaderValue::from_static(v));
         }
         m
+    }
+
+    #[test]
+    fn only_password_and_logout_before_change() {
+        for p in ["/konto/passwort", "/abmelden"] {
+            assert!(allowed_before_change(p), "{p}");
+        }
+        for p in [
+            "/",
+            "/konto",
+            "/konto/passwort/",
+            "/konto/name",
+            "/admin",
+            "/eintrag/1/datei",
+        ] {
+            assert!(!allowed_before_change(p), "{p}");
+        }
     }
 
     #[test]

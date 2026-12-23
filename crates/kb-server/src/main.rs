@@ -41,6 +41,7 @@ mod pages;
 mod parts;
 mod password;
 mod previews;
+mod quota;
 mod regel_konflikte;
 mod regeln;
 mod restore;
@@ -302,7 +303,7 @@ async fn open_store(config: &Config, demo: bool) -> std::io::Result<Store> {
         }
     }
     let store = Store::setup(None);
-    setup::activate(&store, db)
+    setup::activate(&store, db.with_quota(config.quota))
         .await
         .map_err(std::io::Error::other)?;
     Ok(store)

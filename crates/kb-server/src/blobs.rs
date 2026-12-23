@@ -53,6 +53,21 @@ const CHUNK: usize = 64 * 1024;
 /// Länge des Authentifizierungs-Tags.
 const TAG: usize = 16;
 
+/// So viel Platz bleibt auf dem Datenträger für Datenbank und Betrieb frei.
+pub const RESERVE: u64 = 256 * 1024 * 1024;
+/// Nach so vielen Blöcken (16 MiB) prüft ein Upload den freien Platz erneut.
+const SPACE_CHECK_EVERY: u32 = 256;
+
+/// Freier Platz auf dem Datenträger von `dir` in Byte.
+pub fn free_space(dir: &Path) -> std::io::Result<u64> {
+    let s = rustix::fs::statvfs(dir)?;
+    Ok(s.f_bavail.saturating_mul(s.f_frsize))
+}
+
+/// Meldung für die Seite, wenn nur noch die Reserve frei ist.
+pub const NO_SPACE: &str =
+    "Auf dem Server ist nicht mehr genug Speicherplatz frei. Bitte der Verwaltung Bescheid geben.";
+
 /// Fehler der Dateiablage.
 #[derive(Debug)]
 pub enum BlobError {
@@ -60,6 +75,8 @@ pub enum BlobError {
     Io(std::io::Error),
     /// Datei größer als erlaubt.
     TooLarge,
+    /// Auf dem Datenträger ist nur noch die Reserve frei.
+    NoSpace,
     /// Datei fehlt.
     Missing,
     /// Entschlüsselung oder Prüfsumme schlägt fehl (manipuliert oder beschädigt).
@@ -71,6 +88,7 @@ impl fmt::Display for BlobError {
         match self {
             Self::Io(e) => write!(f, "Dateiablage: {e}"),
             Self::TooLarge => f.write_str("Datei zu groß"),
+            Self::NoSpace => f.write_str("Zu wenig freier Speicherplatz auf dem Datenträger"),
             Self::Missing => f.write_str("Datei fehlt in der Ablage"),
             Self::Corrupt => f.write_str("Datei in der Ablage ist beschädigt oder manipuliert"),
         }
@@ -218,6 +236,15 @@ impl BlobStore {
         file_in(&self.dir, name)
     }
 
+    /// Scheitert, wenn auf dem Datenträger nur noch [`RESERVE`] frei ist. Ein
+    /// voller Datenträger hielte sonst auch Datenbank und Backups an.
+    pub fn require_room(&self) -> Result<(), BlobError> {
+        if free_space(&self.dir)? < RESERVE {
+            return Err(BlobError::NoSpace);
+        }
+        Ok(())
+    }
+
     /// Liest `input` bis höchstens `max` Byte, verschlüsselt blockweise in eine
     /// temporäre Datei und berechnet dabei die SHA-256.
     pub async fn write(
@@ -261,6 +288,9 @@ impl BlobStore {
         // ob der aktuelle der letzte ist.
         let mut current = read_chunk(input).await?;
         loop {
+            if index.is_multiple_of(SPACE_CHECK_EVERY) {
+                self.require_room()?;
+            }
             size += current.len() as u64;
             if size > max {
                 return Err(BlobError::TooLarge);
