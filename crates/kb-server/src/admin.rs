@@ -19,11 +19,13 @@ use crate::{
     access,
     app::AppState,
     config::KeyMode,
-    db::{self, DbError},
+    db::{self, Db, DbError},
     extract::ImageShape,
     images,
     pages::{self, Layout},
-    password, session,
+    password,
+    quota::{self, Quota},
+    session,
     session::Current,
     spaces, upload, users,
 };
@@ -69,6 +71,7 @@ fn notice_text(key: &str) -> Option<&'static str> {
             "Passwort gesetzt, alle Sitzungen des Kontos beendet. Bei der nächsten Anmeldung wählt die Person ein eigenes."
         }
         "gespeichert" => "Einstellungen gespeichert.",
+        "speicher" => "Grenzen gespeichert. Sie gelten ab sofort.",
         "logo" => "Logo gespeichert.",
         "logo-weg" => "Logo entfernt, das Standard-Logo ist wieder aktiv.",
         "verwalter" => "Verwaltung des Bereichs zugewiesen.",
@@ -444,6 +447,14 @@ pub struct SettingsView {
     pub extra_hosts: String,
     /// Logo vorhanden (Version).
     pub logo_version: Option<i64>,
+    /// Speicher je Konto in GB, wie im Formular (leer = Vorgabe).
+    pub quota_gb: String,
+    /// Einträge je Konto, wie im Formular (leer = Vorgabe).
+    pub quota_entries: String,
+    /// Was gerade gilt.
+    pub quota: Quota,
+    /// Vorgabe aus der Konfiguration.
+    pub base_quota: Quota,
     /// Tresor-Modus.
     pub passphrase_mode: bool,
     /// Erfolgsmeldung.
@@ -455,6 +466,9 @@ pub struct SettingsView {
 fn settings_view(state: &AppState) -> SettingsView {
     let cfg = &state.config;
     let extras = state.extras();
+    let db = state.store.db();
+    let custom = db.as_ref().map(Db::custom_quota).unwrap_or_default();
+    let shown = |n: Option<i64>| n.map(|n| n.to_string()).unwrap_or_default();
     SettingsView {
         subtitle: cfg
             .subtitle
@@ -476,6 +490,10 @@ fn settings_view(state: &AppState) -> SettingsView {
         extra_networks: extras.networks_text(),
         extra_hosts: extras.hosts_text(),
         logo_version: state.store.logo_version(),
+        quota_gb: shown(custom.gb),
+        quota_entries: shown(custom.entries),
+        quota: custom.over(cfg.quota),
+        base_quota: cfg.quota,
         passphrase_mode: cfg.key_mode == KeyMode::Passphrase,
         notice: None,
         error: None,
@@ -561,6 +579,47 @@ pub async fn settings_save(
         state.store.set_stored_subtitle(value);
     }
     Redirect::to("/admin/einstellungen?ok=gespeichert").into_response()
+}
+
+/// Formular „Speicher je Konto“.
+#[derive(Debug, Deserialize)]
+pub struct QuotaForm {
+    csrf: String,
+    gb: String,
+    entries: String,
+}
+
+/// Speichert die Grenzen, die für jedes Konto gelten.
+pub async fn quota_save(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Form(form): Form<QuotaForm>,
+) -> Response {
+    if !current.csrf_ok(&form.csrf) {
+        return pages::csrf_failed(&state);
+    }
+    let Some(db) = state.store.db() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let custom = match quota::Custom::parse(&form.gb, &form.entries) {
+        Ok(c) => c,
+        Err(msg) => {
+            let mut v = settings_view(&state);
+            v.error = Some(msg.to_owned());
+            v.quota_gb = form.gb.chars().take(20).collect();
+            v.quota_entries = form.entries.chars().take(20).collect();
+            return pages::admin_settings(
+                Layout::new(&state, None, &current),
+                v,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            );
+        }
+    };
+    if let Err(e) = db.set_custom_quota(custom).await {
+        return internal(&e);
+    }
+    tracing::info!(by = %current.user.username, gb = ?custom.gb, entries = ?custom.entries, "Grenzen je Konto gespeichert");
+    Redirect::to("/admin/einstellungen?ok=speicher").into_response()
 }
 
 /// Lädt ein neues Logo hoch.
@@ -748,7 +807,7 @@ pub async fn delete_abandoned(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{db::Db, keys::MasterKey};
+    use crate::keys::MasterKey;
 
     fn setup() -> (tempfile::TempDir, Db) {
         let dir = tempfile::tempdir().unwrap();

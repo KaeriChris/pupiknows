@@ -2,6 +2,10 @@
 
 Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung auf GitHub.
 
+## Noch nicht veröffentlicht
+
+- **Kontingent:** Admins ändern Speicher und Zahl der Einträge je Konto in der Verwaltung unter „Einstellungen“, ohne Neustart. `KB_QUOTA_GB` und `KB_QUOTA_ENTRIES` sind jetzt die Vorgabe, solange dort nichts eingetragen ist.
+
 ## 0.1.0-beta.1
 
 Erste Version für echte Daten, weiter nur im internen Netz. Einspielen eines Backups, Update und Rückweg sind am Container durchgespielt. Vor dem Update von der Alpha ein Backup erstellen und herunterladen.

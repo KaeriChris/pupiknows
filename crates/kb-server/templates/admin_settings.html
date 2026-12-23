@@ -56,6 +56,24 @@
 </section>
 
 <section class="card">
+  <h2>Speicher je Konto</h2>
+  <p>Zurzeit darf jedes Konto {{ v.quota.gb() }} GB und {{ v.quota.entries }} Einträge ablegen.</p>
+  <form method="post" action="/admin/speicher" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Speicher in GB
+      <input type="number" name="gb" value="{{ v.quota_gb }}" min="1" max="100000" step="1" placeholder="{{ v.base_quota.gb() }}">
+      <span class="hint">1 bis 100000. Leer: Vorgabe des Servers, {{ v.base_quota.gb() }} GB.</span>
+    </label>
+    <label>Einträge (Dateien und Notizen)
+      <input type="number" name="entries" value="{{ v.quota_entries }}" min="1" max="10000000" step="1" placeholder="{{ v.base_quota.entries }}">
+      <span class="hint">1 bis 10000000. Leer: Vorgabe des Servers, {{ v.base_quota.entries }} Einträge.</span>
+    </label>
+    <button type="submit" class="btn">Grenzen speichern</button>
+  </form>
+  <p class="hint">Gilt sofort und für alle Konten gleich. Eine kleinere Grenze löscht nichts: Wer schon darüber liegt, kann nur nichts Neues ablegen. Der Platz auf dem Datenträger wächst nicht mit.</p>
+</section>
+
+<section class="card">
   <h2>Schlüssel</h2>
   <p class="hint">{% if v.passphrase_mode %}Tresor-Modus: Nach jedem Neustart unter /entsperren die Passphrase eingeben.{% else %}Schlüsseldatei-Modus: Der Schlüssel liegt als Docker-Secret vor. Getrennt von den Daten sichern.{% endif %}</p>
 </section>

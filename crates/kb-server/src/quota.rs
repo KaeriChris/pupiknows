@@ -7,9 +7,14 @@
 //! Bereiche, in denen das Konto nicht mehr schreiben darf, zählen nicht mit:
 //! Dort könnte es nichts löschen und käme nie wieder unter die Grenze.
 
+use std::ops::RangeInclusive;
+
 use rusqlite::Connection;
 
-use crate::{db::DbError, spaces::WRITABLE_IDS_SQL};
+use crate::{
+    db::{self, DbError},
+    spaces::WRITABLE_IDS_SQL,
+};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -27,6 +32,10 @@ impl Quota {
     pub const DEFAULT_GB: i64 = 10;
     /// Standard für `KB_QUOTA_ENTRIES`.
     pub const DEFAULT_ENTRIES: i64 = 20_000;
+    /// Erlaubte Gigabyte, in der Konfiguration wie in der Verwaltung.
+    pub const GB_RANGE: RangeInclusive<i64> = 1..=100_000;
+    /// Erlaubte Zahl der Einträge.
+    pub const ENTRIES_RANGE: RangeInclusive<i64> = 1..=10_000_000;
 
     /// Aus Gigabyte (zu 1024³ Byte) und Zahl der Einträge.
     pub fn new(gb: i64, entries: i64) -> Self {
@@ -35,12 +44,87 @@ impl Quota {
             entries: entries.unsigned_abs(),
         }
     }
+
+    /// Ganze Gigabyte.
+    pub fn gb(self) -> u64 {
+        self.bytes / GIB
+    }
 }
 
 impl Default for Quota {
     fn default() -> Self {
         Self::new(Self::DEFAULT_GB, Self::DEFAULT_ENTRIES)
     }
+}
+
+const GB_KEY: &str = "quota_gb";
+const ENTRIES_KEY: &str = "quota_entries";
+
+/// In der Verwaltung gesetzte Grenzen. Was fehlt, gibt die Konfiguration vor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Custom {
+    /// Gigabyte.
+    pub gb: Option<i64>,
+    /// Einträge.
+    pub entries: Option<i64>,
+}
+
+impl Custom {
+    /// Liest die beiden Formularfelder; ein leeres Feld heißt „Vorgabe“.
+    pub fn parse(gb: &str, entries: &str) -> Result<Self, &'static str> {
+        let field = |s: &str, range| match s.trim() {
+            "" => Some(None),
+            s => number(s, range).map(Some),
+        };
+        Ok(Self {
+            gb: field(gb, Quota::GB_RANGE)
+                .ok_or("Speicher je Konto: ganze Zahl zwischen 1 und 100000, oder leer lassen.")?,
+            entries: field(entries, Quota::ENTRIES_RANGE).ok_or(
+                "Einträge je Konto: ganze Zahl zwischen 1 und 10000000, oder leer lassen.",
+            )?,
+        })
+    }
+
+    /// Gespeicherter Stand.
+    pub fn load(c: &Connection) -> Result<Self, DbError> {
+        let get = |key, range| -> Result<Option<i64>, DbError> {
+            let Some(s) = db::meta_get(c, key)? else {
+                return Ok(None);
+            };
+            let n = number(&s, range);
+            if n.is_none() {
+                tracing::warn!(key, "Gespeicherte Grenze ungültig, es gilt die Vorgabe");
+            }
+            Ok(n)
+        };
+        Ok(Self {
+            gb: get(GB_KEY, Quota::GB_RANGE)?,
+            entries: get(ENTRIES_KEY, Quota::ENTRIES_RANGE)?,
+        })
+    }
+
+    /// Speichert beide Grenzen zusammen.
+    pub fn store(self, c: &mut Connection) -> Result<(), DbError> {
+        let tx = c.transaction()?;
+        for (key, value) in [(GB_KEY, self.gb), (ENTRIES_KEY, self.entries)] {
+            db::meta_set(&tx, key, value.map(|n| n.to_string()).as_deref())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Was gilt, wenn die Konfiguration `base` vorgibt.
+    pub fn over(self, base: Quota) -> Quota {
+        let custom = Quota::new(self.gb.unwrap_or(0), self.entries.unwrap_or(0));
+        Quota {
+            bytes: self.gb.map_or(base.bytes, |_| custom.bytes),
+            entries: self.entries.map_or(base.entries, |_| custom.entries),
+        }
+    }
+}
+
+fn number(s: &str, range: RangeInclusive<i64>) -> Option<i64> {
+    s.parse().ok().filter(|n| range.contains(n))
 }
 
 /// Was ein Konto belegt.
@@ -171,6 +255,56 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn form_values() {
+        let custom = |gb, entries| Custom { gb, entries };
+        assert_eq!(Custom::parse("", " "), Ok(Custom::default()));
+        assert_eq!(Custom::parse(" 50 ", ""), Ok(custom(Some(50), None)));
+        assert_eq!(
+            Custom::parse("100000", "10000000"),
+            Ok(custom(Some(100_000), Some(10_000_000)))
+        );
+        for bad in ["0", "-1", "1.5", "viele", "100001", "99999999999999999999"] {
+            assert!(Custom::parse(bad, "").is_err(), "{bad}");
+        }
+        for bad in ["0", "-1", "10000001"] {
+            assert!(Custom::parse("", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_limits_win_and_survive_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            Db::open(dir.path(), &MasterKey::from_derived(&[4; 32]))
+                .unwrap()
+                .with_quota(Quota::new(5, 100))
+        };
+        let db = open();
+        assert_eq!(db.quota(), Quota::new(5, 100));
+        // Gilt sofort, auch für schon verteilte Kopien.
+        let copy = db.clone();
+        let only_gb = Custom {
+            gb: Some(7),
+            entries: None,
+        };
+        db.set_custom_quota(only_gb).await.unwrap();
+        assert_eq!(copy.quota(), Quota::new(7, 100));
+        drop((db, copy));
+
+        let db = open();
+        assert_eq!(db.custom_quota(), only_gb);
+        assert_eq!(db.quota(), Quota::new(7, 100));
+        db.set_custom_quota(Custom::default()).await.unwrap();
+        assert_eq!(db.quota(), Quota::new(5, 100));
+        // Unlesbares hält den Start nicht auf.
+        db.call(|c| db::meta_set(c, GB_KEY, Some("viel")))
+            .await
+            .unwrap();
+        drop(db);
+        assert_eq!(open().quota(), Quota::new(5, 100));
     }
 
     /// Läuft bei jedem Speichern, während die Datenbank gesperrt ist: Die Texte

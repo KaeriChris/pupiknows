@@ -44,8 +44,8 @@ Alle Einstellungen kommen aus Umgebungsvariablen. Ungültige Werte verhindern de
 | `KB_MAX_CONNECTIONS` | `256` | gleichzeitige Verbindungen; je Adresse höchstens ein Viertel davon |
 | `KB_SESSION_IDLE_HOURS` | `12` | Abmeldung nach so vielen Stunden ohne Aktivität (1–168) |
 | `KB_SESSION_MAX_DAYS` | `14` | Abmeldung spätestens nach so vielen Tagen (1–90) |
-| `KB_QUOTA_GB` | `10` | Speicher je Konto in GB (1–100000) |
-| `KB_QUOTA_ENTRIES` | `20000` | Dateien und Notizen je Konto (1–10000000) |
+| `KB_QUOTA_GB` | `10` | Speicher je Konto in GB (1–100000); Vorgabe, die Verwaltung kann sie ändern |
+| `KB_QUOTA_ENTRIES` | `20000` | Dateien und Notizen je Konto (1–10000000); Vorgabe, die Verwaltung kann sie ändern |
 | `KB_LOG` | `info` | Log-Stufe (`error`, `warn`, `info`, `debug`) |
 
 ## Einrichtung
@@ -80,7 +80,7 @@ Unter **Verwaltung** (nur für Admins, auch serverseitig geprüft):
 - **Benutzer:** Konten anlegen (mit erstem Passwort nach denselben Regeln), zum Admin machen oder Rechte entziehen, sperren (beendet alle Sitzungen) und entsperren, alle Sitzungen beenden, ein neues Passwort setzen (beendet die Sitzungen des Kontos) und löschen (nur mit Bestätigung; Profilbild, Sitzungen und Anmeldeprotokoll werden mitgelöscht).
 - **Schutzregeln:** Das eigene Konto lässt sich dort weder sperren, löschen noch herabstufen, und es bleibt immer mindestens ein aktiver Admin.
 - **Backup:** siehe „Backup“.
-- **Einstellungen:** Untertitel (falls nicht per `KB_SUBTITLE` fest), zusätzliche Netze und Hostnamen (wie im Assistenten, wirken sofort) und das Logo.
+- **Einstellungen:** Untertitel (falls nicht per `KB_SUBTITLE` fest), zusätzliche Netze und Hostnamen (wie im Assistenten, wirken sofort), Speicher je Konto und das Logo.
 
 ## Bereiche und Rollen
 
@@ -212,7 +212,7 @@ Hochgeladene Dateien liegen unter `/data/blobs/`, jede einzeln verschlüsselt (X
 
 ### Kontingent je Konto
 
-Damit niemand allein den Platz für alle verbraucht, hat jedes Konto eine Grenze: 10 GB und 20 000 Einträge, änderbar mit `KB_QUOTA_GB` und `KB_QUOTA_ENTRIES` (gilt nach einem Neustart). Den eigenen Stand zeigt die Seite **Konto**.
+Damit niemand allein den Platz für alle verbraucht, hat jedes Konto eine Grenze: 10 GB und 20 000 Einträge. Admins ändern beides für alle Konten zusammen unter **Verwaltung › Einstellungen › Speicher je Konto**, das gilt sofort. Ist dort ein Feld leer, gilt die Vorgabe aus `KB_QUOTA_GB` oder `KB_QUOTA_ENTRIES` (Änderung nach einem Neustart). Eine kleinere Grenze löscht nichts. Den eigenen Stand zeigt die Seite **Konto**.
 
 - Gezählt wird, was ein Konto angelegt hat, auch in geteilten Bereichen: Dateien (auch gelöste Mail-Anhänge) und jede gespeicherte Fassung einer Notiz. Gleiche Dateien zählen bei jedem Eintrag voll, obwohl sie nur einmal gespeichert sind; sonst verriete der Verbrauch, ob es eine Datei anderswo schon gibt. Bereiche, in denen das Konto nicht mehr schreiben darf, zählen nicht mit.
 - Wer die Grenze erreicht, kann weiter lesen, herunterladen und löschen, aber nichts Neues ablegen. Passen die Anhänge einer Mail nicht alle hinein, legt die App keinen davon ab; die Mail selbst bleibt vollständig. Fehlende Anhänge holt sie nach, sobald wieder Platz ist (siehe „Lesemodi und Text aus Dateien“).

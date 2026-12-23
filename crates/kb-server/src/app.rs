@@ -118,6 +118,7 @@ fn admin_routes() -> Router<Arc<AppState>> {
             "/admin/einstellungen",
             get(admin::settings_page).post(admin::settings_save),
         )
+        .route("/admin/speicher", post(admin::quota_save))
         .route(
             "/admin/logo",
             post(admin::logo_upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
