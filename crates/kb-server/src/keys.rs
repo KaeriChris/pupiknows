@@ -8,7 +8,7 @@ use std::{fmt, fs, io::Read, os::unix::fs::PermissionsExt, path::Path};
 
 use hkdf::Hkdf;
 use sha2::Sha256;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 /// Mindestlänge des Inhalts der Schlüsseldatei in Bytes.
 pub const MIN_KEY_FILE_LEN: usize = 32;
@@ -117,9 +117,11 @@ impl MasterKey {
     pub fn derive(&self, purpose: Purpose) -> Zeroizing<[u8; 32]> {
         let hk = Hkdf::<Sha256>::new(Some(b"knowledgebase-hkdf-salt-v1"), &self.0);
         let mut out = Zeroizing::new([0u8; 32]);
-        // 32 Byte liegen weit unter der HKDF-Grenze (255 * 32), expand kann hier nicht scheitern.
+        // 32 Byte liegen weit unter der HKDF-Grenze (255 * 32), expand kann hier nicht
+        // scheitern. Falls doch: beenden, statt mit einem bekannten Schlüssel zu arbeiten.
         if hk.expand(purpose.info(), out.as_mut_slice()).is_err() {
-            out.zeroize();
+            tracing::error!("Schlüsselableitung fehlgeschlagen");
+            std::process::abort();
         }
         out
     }

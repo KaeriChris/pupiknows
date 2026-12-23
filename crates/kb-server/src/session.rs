@@ -37,6 +37,8 @@ pub struct Current {
     pub csrf: String,
     /// Hash des Sitzungs-Tokens (identifiziert die Sitzung).
     pub token_hash: [u8; 32],
+    /// Ein Admin hat das Passwort gesetzt; erst ein eigenes gibt die App frei.
+    pub must_change_password: bool,
 }
 
 impl Current {
@@ -123,7 +125,7 @@ pub fn lookup(c: &Connection, cookie: &str, life: Lifetime) -> Result<Option<Cur
     let row = c
         .query_row(
             "SELECT s.created_at, s.last_seen, s.csrf_token, u.id, u.username, \
-             u.display_name, u.is_admin, v.updated_at FROM sessions s \
+             u.display_name, u.is_admin, v.updated_at, u.must_change_password FROM sessions s \
              JOIN users u ON u.id = s.user_id LEFT JOIN avatars v ON v.user_id = u.id \
              WHERE s.token_hash = ?1 AND u.disabled = 0",
             [hash.as_slice()],
@@ -139,11 +141,12 @@ pub fn lookup(c: &Connection, cookie: &str, life: Lifetime) -> Result<Option<Cur
                         is_admin: r.get(6)?,
                         avatar_version: r.get(7)?,
                     },
+                    r.get::<_, bool>(8)?,
                 ))
             },
         )
         .optional()?;
-    let Some((created, last_seen, csrf, user)) = row else {
+    let Some((created, last_seen, csrf, user, must_change_password)) = row else {
         return Ok(None);
     };
     let now = token::now();
@@ -161,6 +164,7 @@ pub fn lookup(c: &Connection, cookie: &str, life: Lifetime) -> Result<Option<Cur
         user,
         csrf: token::hex(&csrf),
         token_hash: hash,
+        must_change_password,
     }))
 }
 
@@ -323,6 +327,31 @@ mod tests {
             assert!(lookup(c, &tok, LIFE)?.is_none());
             // Kaputte Werte.
             assert!(lookup(c, "abc", LIFE)?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn password_from_admin_must_change() {
+        let (_d, db) = test_db();
+        db.call(|c| {
+            let uid = users::create(c, "anna", "Anna", "$argon2id$dummy-hash-xx", false)?;
+            let tok = create(c, uid, "10.0.0.1", "A")?;
+            let forced = |c: &Connection| Ok::<_, DbError>(lookup(c, &tok, LIFE)?.unwrap());
+            assert!(!forced(c)?.must_change_password);
+            users::require_password_change(c, uid)?;
+            assert!(forced(c)?.must_change_password);
+            // Neu berechneter Hash desselben Passworts ändert daran nichts.
+            let version = users::password_version(c, uid)?.unwrap();
+            users::set_password_hash(c, uid, "$argon2id$dummy-hash-yy", false)?;
+            assert!(forced(c)?.must_change_password);
+            assert_eq!(users::password_version(c, uid)?, Some(version));
+            users::set_password_hash(c, uid, "$argon2id$dummy-hash-zz", true)?;
+            assert!(!forced(c)?.must_change_password);
+            // Steigt auch bei zwei Wechseln in derselben Sekunde.
+            assert!(users::password_version(c, uid)?.unwrap() > version);
             Ok(())
         })
         .await

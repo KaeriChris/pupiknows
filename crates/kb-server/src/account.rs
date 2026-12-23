@@ -15,10 +15,12 @@ use crate::{
     app::{AppState, ClientIp},
     auth,
     db::{Db, DbError},
+    eintrag::human_size,
     extract::ImageShape,
     images,
     pages::{self, Layout},
     password::{self, Verified},
+    quota,
     session::{self, Current},
     upload, users,
 };
@@ -40,6 +42,14 @@ pub struct AccountView {
     pub sessions: Vec<session::Info>,
     /// Letzte Anmeldeversuche.
     pub attempts: Vec<users::Attempt>,
+    /// Belegter Speicher.
+    pub used: String,
+    /// Höchstens so viel.
+    pub max: String,
+    /// Angelegte Einträge.
+    pub entries: u64,
+    /// Höchstens so viele.
+    pub max_entries: u64,
     /// Erfolgsmeldung.
     pub notice: Option<&'static str>,
     /// Fehlermeldung.
@@ -50,11 +60,13 @@ async fn load(state: &AppState, db: &Db, current: &Current) -> Result<AccountVie
     let uid = current.user.id;
     let hash = current.token_hash;
     let life = state.config.session;
-    let (sessions, attempts) = db
+    let quota = db.quota();
+    let (sessions, attempts, usage) = db
         .call(move |c| {
             Ok((
                 session::list(c, uid, &hash, life)?,
                 users::recent_attempts(c, uid, 20)?,
+                quota::usage(c, uid)?,
             ))
         })
         .await?;
@@ -66,6 +78,10 @@ async fn load(state: &AppState, db: &Db, current: &Current) -> Result<AccountVie
         avatar_version: current.user.avatar_version,
         sessions,
         attempts,
+        used: human_size(usage.bytes),
+        max: human_size(quota.bytes),
+        entries: usage.entries,
+        max_entries: quota.entries,
         notice: None,
         error: None,
     })
@@ -78,6 +94,9 @@ async fn show(
     error: Option<String>,
     status: StatusCode,
 ) -> Response {
+    if current.must_change_password {
+        return pages::first_password(state, current, error.as_deref(), status);
+    }
     let Some(db) = state.store.db() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
@@ -117,6 +136,18 @@ pub async fn page(
         _ => None,
     };
     show(&state, &current, notice, None, StatusCode::OK).await
+}
+
+/// Seite für das erste eigene Passwort; sonst steht das Formular unter „Konto“.
+pub async fn password_page(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+) -> Response {
+    if current.must_change_password {
+        pages::first_password(&state, &current, None, StatusCode::OK)
+    } else {
+        Redirect::to("/konto").into_response()
+    }
 }
 
 /// Formular „Passwort ändern“.
@@ -164,15 +195,16 @@ pub async fn change_password(
         .await;
     }
     let uid = current.user.id;
-    let stored = match db.call(move |c| users::password_hash(c, uid)).await {
+    let stored = match db.call(move |c| users::stored_password(c, uid)).await {
         Ok(s) => s,
         Err(e) => {
             tracing::error!(error = %e, "Passwort ändern: DB-Fehler");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    let version = stored.as_ref().map(|p| p.version);
     if !matches!(
-        password::verify(form.current.clone(), stored).await,
+        password::verify(form.current.clone(), stored.map(|p| p.hash)).await,
         Verified::Ok { .. }
     ) {
         tracing::warn!(user = %current.user.username, "Passwort ändern: altes Passwort falsch");
@@ -221,16 +253,21 @@ pub async fn change_password(
     let result = db
         .call(move |c| {
             let tx = c.transaction()?;
+            // Inzwischen gesperrt oder vom Admin zurückgesetzt: Das gilt.
+            if users::password_version(&tx, uid)? != version {
+                return Ok(None);
+            }
             users::set_password_hash(&tx, uid, &hash, true)?;
             // Alle Sitzungen enden, diese bekommt ein neues Token (ASVS 7.4.3).
             session::delete_others(&tx, uid, None)?;
             let tok = session::create(&tx, uid, &ip_text, &ua)?;
             tx.commit()?;
-            Ok(tok)
+            Ok(Some(tok))
         })
         .await;
     match result {
-        Ok(tok) => {
+        Ok(None) => Redirect::to("/anmelden").into_response(),
+        Ok(Some(tok)) => {
             tracing::info!(user = %current.user.username, "Passwort geändert");
             auth::with_session_cookie(
                 Redirect::to("/konto?ok=passwort").into_response(),

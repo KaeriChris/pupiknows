@@ -37,7 +37,7 @@ use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::{
-    blobs::{self, BlobError, Hold, Stored, private_dir},
+    blobs::{self, BlobError, Hold, RESERVE, Stored, private_dir},
     db::{self, DbError},
     keys::{MasterKey, Purpose},
     token,
@@ -51,8 +51,6 @@ const MAC_LEN: u64 = 32;
 const MAX_VAULT: u32 = 4096;
 /// So viele Backups bleiben; ältere entfallen nach einem neuen.
 pub const KEEP: usize = 5;
-/// So viel Platz muss nach einem Backup für den Betrieb frei bleiben.
-const RESERVE: u64 = 256 * 1024 * 1024;
 const BUFFER: usize = 256 * 1024;
 
 /// Fehler bei Backup, Prüfung und Wiederherstellung.
@@ -275,7 +273,13 @@ fn remove_dir(p: &Path) -> io::Result<()> {
 
 /// Räumt Reste abgebrochener Läufe weg (beim Start des Servers).
 pub fn clean(data_dir: &Path) -> io::Result<()> {
-    remove_dir(&work_dir(data_dir))
+    remove_dir(&work_dir(data_dir))?;
+    remove_dir(&part_dir(data_dir))
+}
+
+/// Hierhin wird ausgepackt, bis das Backup geprüft ist.
+fn part_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("restore.part")
 }
 
 /// Legt den Arbeitsordner leer an, ruft `f` und räumt danach auf.
@@ -308,8 +312,7 @@ fn sync_dir(p: &Path) -> io::Result<()> {
 
 /// Bricht ab, wenn nach `need` Byte weniger als [`RESERVE`] frei wäre.
 fn require_space(dir: &Path, need: u64) -> Result<(), BackupError> {
-    let s = rustix::fs::statvfs(dir).map_err(io::Error::from)?;
-    let free = s.f_bavail.saturating_mul(s.f_frsize);
+    let free = blobs::free_space(dir)?;
     let need = need.saturating_add(RESERVE);
     if free < need {
         return Err(BackupError::NoSpace { need, free });
@@ -687,7 +690,7 @@ pub fn restore(
 ) -> Result<(Report, Option<PathBuf>), BackupError> {
     // Ein früheres Einspielen zuerst zu Ende bringen.
     finish_restore(data_dir)?;
-    let part = data_dir.join("restore.part");
+    let part = part_dir(data_dir);
     remove_dir(&part)?;
     private_dir(&part.join("db"))?;
     private_dir(&part.join("blobs"))?;

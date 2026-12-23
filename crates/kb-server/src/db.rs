@@ -15,6 +15,7 @@ use crate::{
     backup,
     blobs::BlobStore,
     keys::{MasterKey, Purpose},
+    quota::Quota,
 };
 
 /// Migrationen in fester Reihenfolge. Version = Position + 1.
@@ -62,6 +63,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "search_views",
         include_str!("../migrations/0019_search_views.sql"),
+    ),
+    (
+        "password_change",
+        include_str!("../migrations/0020_password_change.sql"),
     ),
 ];
 
@@ -122,6 +127,7 @@ pub struct Db {
     conn: Arc<Mutex<Connection>>,
     blobs: Arc<BlobStore>,
     backup_keys: Arc<backup::Keys>,
+    quota: Quota,
 }
 
 impl Db {
@@ -140,7 +146,19 @@ impl Db {
             conn: Arc::new(Mutex::new(conn)),
             blobs: Arc::new(blobs),
             backup_keys: Arc::new(backup::Keys::new(master)?),
+            quota: Quota::default(),
         })
+    }
+
+    /// Setzt das Kontingent je Konto (sonst gilt der Standard).
+    pub fn with_quota(mut self, quota: Quota) -> Self {
+        self.quota = quota;
+        self
+    }
+
+    /// Kontingent je Konto.
+    pub fn quota(&self) -> Quota {
+        self.quota
     }
 
     /// Schlüssel für Backups der ganzen Ablage.

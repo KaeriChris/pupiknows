@@ -18,7 +18,7 @@ use crate::{
     diff::{self, Diff},
     markdown,
     notes::{self, Content, Saved, VersionInfo},
-    notiz::{DeleteForm, Notice, db_error, denied, layout, load},
+    notiz::{DeleteForm, Notice, db_error, denied, layout, load, store},
     pages::{self, Layout},
     session::Current,
     slots::Slots,
@@ -292,17 +292,23 @@ pub async fn restore(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let (uid, base) = (current.user.id, form.stand);
-    match db
-        .call(move |c| notes::restore(c, uid, id, base, number))
-        .await
-    {
-        Ok(Ok(Saved::Done)) => {
+    // Eine Version ändert sich nie mehr, ihre Größe darf vorab gelesen werden.
+    let size = match db.call(move |c| notes::version(c, id, number)).await {
+        Ok(Some(old)) => old.body.len(),
+        Ok(None) => return no_version(&state, &current),
+        Err(e) => return db_error(&e),
+    };
+    let stored = store(&db, uid, size, 0, move |c| {
+        notes::restore(c, uid, id, base, number)
+    });
+    match stored.await {
+        Ok(Ok(Ok(Saved::Done))) => {
             Redirect::to(&format!("/notiz/{id}?ok=zurueckgesetzt")).into_response()
         }
-        Ok(Ok(Saved::Unchanged)) => {
+        Ok(Ok(Ok(Saved::Unchanged))) => {
             Redirect::to(&format!("/notiz/{id}?ok=unveraendert")).into_response()
         }
-        Ok(Ok(Saved::Conflict)) => {
+        Ok(Ok(Ok(Saved::Conflict))) => {
             show(
                 &state,
                 &current,
@@ -317,8 +323,12 @@ pub async fn restore(
             )
             .await
         }
-        Ok(Err(Denied::NotFound)) => no_version(&state, &current),
-        Ok(Err(d)) => denied(&state, &current, d),
+        Ok(Ok(Err(Denied::NotFound))) => no_version(&state, &current),
+        Ok(Ok(Err(d))) => denied(&state, &current, d),
+        Ok(Err(full)) => {
+            let error = (StatusCode::UNPROCESSABLE_ENTITY, full);
+            show(&state, &current, id, number, true, Some(error)).await
+        }
         Err(e) => db_error(&e),
     }
 }

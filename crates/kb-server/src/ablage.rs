@@ -37,7 +37,7 @@ use tokio::{
 
 use crate::{
     app::AppState,
-    blobs::BlobError,
+    blobs::{BlobError, NO_SPACE},
     conflicts::{self, Questions},
     db::Db,
     eintrag::{human_size, space_label},
@@ -906,13 +906,22 @@ async fn store_one(
                 MAX_FILE / (1024 * 1024)
             ),
         },
+        Err(StoreError::Full(full)) => Outcome {
+            name: shown,
+            ok: false,
+            entry: None,
+            message: full.message().into(),
+        },
         Err(e) => {
             tracing::error!(error = %e, "Ablage: Speichern fehlgeschlagen");
             Outcome {
                 name: shown,
                 ok: false,
                 entry: None,
-                message: "Die Datei konnte nicht gespeichert werden.".into(),
+                message: match e {
+                    StoreError::Blob(BlobError::NoSpace) => NO_SPACE.into(),
+                    _ => "Die Datei konnte nicht gespeichert werden.".into(),
+                },
             }
         }
     }))

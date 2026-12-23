@@ -7,7 +7,7 @@ use std::{env, fmt, net::SocketAddr, path::PathBuf};
 
 use ipnet::IpNet;
 
-use crate::session::Lifetime;
+use crate::{quota::Quota, session::Lifetime};
 
 /// Fester Name der Anwendung.
 pub const APP_NAME: &str = "Knowledgebase";
@@ -86,6 +86,8 @@ pub struct Config {
     pub tls: TlsMode,
     /// Laufzeiten der Sitzungen.
     pub session: Lifetime,
+    /// Kontingent je Konto.
+    pub quota: Quota,
 }
 
 /// Fehler beim Lesen der Konfiguration.
@@ -252,8 +254,19 @@ impl Config {
             absolute: max_days * 86_400,
         };
 
+        let quota = Quota::new(
+            bounded(src, "KB_QUOTA_GB", 1..=100_000, Quota::DEFAULT_GB)?,
+            bounded(
+                src,
+                "KB_QUOTA_ENTRIES",
+                1..=10_000_000,
+                Quota::DEFAULT_ENTRIES,
+            )?,
+        );
+
         Ok(Self {
             session,
+            quota,
             listen,
             key_mode,
             tls,
@@ -401,6 +414,11 @@ mod tests {
         assert!(load(&[("KB_TLS", "files")]).is_err());
         assert!(load(&[("KB_TLS", "plain")]).is_err());
         assert!(load(&[("KB_MASTER_KEY_FILE", "key")]).is_err());
+        assert_eq!(load(&[]).unwrap().quota, Quota::default());
+        let q = load(&[("KB_QUOTA_GB", "50"), ("KB_QUOTA_ENTRIES", "7")]).unwrap();
+        assert_eq!(q.quota, Quota::new(50, 7));
+        assert!(load(&[("KB_QUOTA_GB", "0")]).is_err());
+        assert!(load(&[("KB_QUOTA_ENTRIES", "viele")]).is_err());
         assert!(load(&[("KB_SESSION_IDLE_HOURS", "0")]).is_err());
         assert!(load(&[("KB_SESSION_MAX_DAYS", "365")]).is_err());
     }

@@ -56,14 +56,18 @@ pub struct Notice {
 
 fn notice_text(key: &str) -> Option<&'static str> {
     Some(match key {
-        "angelegt" => "Konto angelegt.",
+        "angelegt" => {
+            "Konto angelegt. Bei der ersten Anmeldung wählt die Person ein eigenes Passwort."
+        }
         "admin" => "Admin-Rechte vergeben.",
         "kein-admin" => "Admin-Rechte entzogen.",
         "gesperrt" => "Konto gesperrt, alle Sitzungen beendet.",
         "entsperrt" => "Konto entsperrt.",
         "abgemeldet" => "Alle Sitzungen des Kontos beendet.",
         "geloescht" => "Konto gelöscht.",
-        "passwort" => "Passwort gesetzt, alle Sitzungen des Kontos beendet.",
+        "passwort" => {
+            "Passwort gesetzt, alle Sitzungen des Kontos beendet. Bei der nächsten Anmeldung wählt die Person ein eigenes."
+        }
         "gespeichert" => "Einstellungen gespeichert.",
         "logo" => "Logo gespeichert.",
         "logo-weg" => "Logo entfernt, das Standard-Logo ist wieder aktiv.",
@@ -180,10 +184,14 @@ pub async fn create_user(
     let name = username.clone();
     let result = db
         .call(move |c| {
-            if users::username_taken(c, &name)? {
+            let tx = c.transaction()?;
+            if users::username_taken(&tx, &name)? {
                 return Ok(None);
             }
-            users::create(c, &name, &display_name, &hash, admin).map(Some)
+            let id = users::create(&tx, &name, &display_name, &hash, admin)?;
+            users::require_password_change(&tx, id)?;
+            tx.commit()?;
+            Ok(Some(id))
         })
         .await;
     match result {
@@ -404,6 +412,7 @@ pub async fn reset_password(
         .call(move |c| {
             let tx = c.transaction()?;
             users::set_password_hash(&tx, id, &hash, true)?;
+            users::require_password_change(&tx, id)?;
             session::delete_others(&tx, id, None)?;
             tx.commit()?;
             Ok(())

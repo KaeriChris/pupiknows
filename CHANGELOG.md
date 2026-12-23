@@ -5,6 +5,9 @@ Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung a
 ## Noch nicht veröffentlicht
 
 - **Gestaltung:** überarbeitete Oberfläche in hell und dunkel, Kontomenü oben rechts (Konto, Verwaltung, Darstellung, Abmelden), „Bereiche“ in der Hauptnavigation, kürzere Upload-Seite, Ansicht und Angaben eines Eintrags nebeneinander.
+- **Kontingent:** Jedes Konto darf höchstens 10 GB und 20 000 Einträge ablegen, einstellbar mit `KB_QUOTA_GB` und `KB_QUOTA_ENTRIES`. Ist der Datenträger fast voll, nimmt die App nichts Neues mehr an.
+- **Eigenes Passwort:** Nach einem vom Admin gesetzten Passwort wählt die Person bei der Anmeldung zuerst ein eigenes.
+- **Sicherheit:** Vorschaubilder bleiben nicht mehr im Browser-Speicher. Wird ein Passwort während einer laufenden Anmeldung geändert, gilt das alte nicht mehr. Die Anmeldebremse vergisst alte Fehlversuche nach einem Tag. Reste eines abgebrochenen Einspielens räumt der nächste Start weg.
 
 ## 0.1.0-alpha.1
 

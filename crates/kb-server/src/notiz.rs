@@ -11,16 +11,19 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Redirect, Response},
 };
+use rusqlite::Connection;
 use serde::Deserialize;
 
 use crate::{
     app::AppState,
-    db::DbError,
+    blobs::{BlobError, NO_SPACE},
+    db::{Db, DbError},
     eintrag::space_label,
     entries, markdown,
     notes::{self, Content, Note, Saved},
     notiz_verlauf::{Compared, author_label, compare},
     pages::{self, Layout, Section},
+    quota::{self, Usage},
     session::Current,
     spaces::{self, Denied, Role},
     token,
@@ -132,7 +135,7 @@ pub fn layout(state: &AppState, current: &Current) -> Layout {
 }
 
 /// Bereiche, in denen `user` schreiben darf.
-fn writable(c: &rusqlite::Connection, user: i64) -> Result<Vec<Target>, DbError> {
+fn writable(c: &Connection, user: i64) -> Result<Vec<Target>, DbError> {
     Ok(spaces::list_for(c, user)?
         .into_iter()
         .filter(|s| s.space.role >= Role::Write)
@@ -308,6 +311,35 @@ fn wants_preview(form: &NoteForm) -> bool {
     form.action.as_deref() == Some("vorschau")
 }
 
+/// Speichert Text mit `f`, wenn dafür noch Platz ist: `bytes` mehr und
+/// `entries` neue Notizen. Sonst kommt die Meldung für die Seite zurück.
+pub async fn store<T: Send + 'static>(
+    db: &Db,
+    user: i64,
+    bytes: usize,
+    entries: u64,
+    f: impl FnOnce(&mut Connection) -> Result<T, DbError> + Send + 'static,
+) -> Result<Result<T, &'static str>, DbError> {
+    match db.blobs().require_room() {
+        Ok(()) => {}
+        Err(BlobError::NoSpace) => {
+            tracing::error!("Notiz: zu wenig freier Speicherplatz auf dem Datenträger");
+            return Ok(Err(NO_SPACE));
+        }
+        Err(e) => return Err(DbError::Io(std::io::Error::other(e))),
+    }
+    let quota = db.quota();
+    let add = Usage {
+        bytes: bytes as u64,
+        entries,
+    };
+    db.call(move |c| match quota::check(c, user, quota, add)? {
+        Ok(()) => f(c).map(Ok),
+        Err(full) => Ok(Err(full.message())),
+    })
+    .await
+}
+
 /// Neue Notiz anlegen (oder Vorschau).
 pub async fn create(
     State(state): State<Arc<AppState>>,
@@ -338,12 +370,13 @@ pub async fn create(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let uid = current.user.id;
-    match db
-        .call(move |c| notes::create(c, uid, space, &title, &body))
-        .await
-    {
-        Ok(Ok(id)) => Redirect::to(&format!("/notiz/{id}?ok=gespeichert")).into_response(),
-        Ok(Err(d)) => denied(&state, &current, d),
+    let stored = store(&db, uid, body.len(), 1, move |c| {
+        notes::create(c, uid, space, &title, &body)
+    });
+    match stored.await {
+        Ok(Ok(Ok(id))) => Redirect::to(&format!("/notiz/{id}?ok=gespeichert")).into_response(),
+        Ok(Ok(Err(d))) => denied(&state, &current, d),
+        Ok(Err(full)) => again(&state, &current, None, form, Some(full)).await,
         Err(e) => db_error(&e),
     }
 }
@@ -550,16 +583,19 @@ pub async fn save(
     let base = form.stand.unwrap_or_default();
     let own = Content { title, body };
     let sent = own.clone();
-    match db
-        .call(move |c| notes::update(c, uid, id, base, &sent.title, &sent.body))
-        .await
-    {
-        Ok(Ok(Saved::Done)) => Redirect::to(&format!("/notiz/{id}?ok=gespeichert")).into_response(),
-        Ok(Ok(Saved::Unchanged)) => {
+    let stored = store(&db, uid, own.body.len(), 0, move |c| {
+        notes::update(c, uid, id, base, &sent.title, &sent.body)
+    });
+    match stored.await {
+        Ok(Ok(Ok(Saved::Done))) => {
+            Redirect::to(&format!("/notiz/{id}?ok=gespeichert")).into_response()
+        }
+        Ok(Ok(Ok(Saved::Unchanged))) => {
             Redirect::to(&format!("/notiz/{id}?ok=unveraendert")).into_response()
         }
-        Ok(Ok(Saved::Conflict)) => conflict(&state, &current, id, own).await,
-        Ok(Err(d)) => denied(&state, &current, d),
+        Ok(Ok(Ok(Saved::Conflict))) => conflict(&state, &current, id, own).await,
+        Ok(Ok(Err(d))) => denied(&state, &current, d),
+        Ok(Err(full)) => again(&state, &current, Some(id), form, Some(full)).await,
         Err(e) => db_error(&e),
     }
 }

@@ -59,6 +59,8 @@ Alle Einstellungen kommen aus Umgebungsvariablen. Ungültige Werte verhindern de
 | `KB_MAX_CONNECTIONS` | `256` | gleichzeitige Verbindungen |
 | `KB_SESSION_IDLE_HOURS` | `12` | Abmeldung nach so vielen Stunden ohne Aktivität (1–168) |
 | `KB_SESSION_MAX_DAYS` | `14` | Abmeldung spätestens nach so vielen Tagen (1–90) |
+| `KB_QUOTA_GB` | `10` | Speicher je Konto in GB (1–100000) |
+| `KB_QUOTA_ENTRIES` | `20000` | Dateien und Notizen je Konto (1–10000000) |
 | `KB_LOG` | `info` | Log-Stufe (`error`, `warn`, `info`, `debug`) |
 
 ## Einrichtung
@@ -81,7 +83,8 @@ Im Assistenten ergänzte Netze und Hostnamen landen in `/data/settings/access` (
 ## Anmeldung und Sitzungen
 
 - **Passwörter:** 15 bis 128 Zeichen, keine Pflicht zu Sonderzeichen; abgelehnt werden häufige Passwörter (mitgelieferte Liste, offline), Passwörter mit dem Benutzernamen oder „Knowledgebase“ und Wiederholungen eines Zeichens. Gespeichert als Argon2id (46 MiB, 1 Durchlauf).
-- **Bremse:** Nach 3 Fehlversuchen pro Adresse und pro Benutzername wächst die Wartezeit (1 s, 2 s, 4 s … bis 15 Minuten). Jeder Versuch zählt schon vor der Prüfung, damit gleichzeitige Anfragen nicht durchrutschen. Eine erfolgreiche Anmeldung setzt nur den Zähler des Kontos zurück, nicht den der Adresse. Meldung und Antwortzeit sind für unbekannte und bekannte Konten gleich. Die Bremse liegt nur im Speicher und beginnt nach einem Neustart von vorn.
+- **Bremse:** Nach 3 Fehlversuchen pro Adresse und pro Benutzername wächst die Wartezeit (1 s, 2 s, 4 s … bis 15 Minuten). Jeder Versuch zählt schon vor der Prüfung, damit gleichzeitige Anfragen nicht durchrutschen. Eine erfolgreiche Anmeldung setzt nur den Zähler des Kontos zurück, nicht den der Adresse. Nach 24 Stunden ohne neuen Versuch beginnt ein Zähler von vorn. Auch Fehlversuche anderer bremsen ein Konto höchstens 15 Minuten am Stück; offene Sitzungen laufen weiter, und die Adresse steht im Log. Meldung und Antwortzeit sind für unbekannte und bekannte Konten gleich. Die Bremse liegt nur im Speicher und beginnt nach einem Neustart von vorn.
+- **Eigenes Passwort:** Setzt ein Admin das Passwort (neues Konto oder zurückgesetzt), gilt es nur für den Einstieg. Nach der Anmeldung geht nichts anderes, als ein eigenes zu wählen oder sich abzumelden.
 - **Sitzungen:** Cookie `__Host-kb_session` (Secure, HttpOnly, SameSite=Lax), in der DB nur als SHA-256-Hash. Abmelden löscht die Sitzung serverseitig. Unter **Konto** sieht jeder seine Geräte und letzten Anmeldeversuche, kann einzelne oder alle anderen Geräte abmelden und das Passwort ändern (danach enden alle anderen Sitzungen).
 - **CSRF:** Jedes Formular trägt ein Token der Sitzung; zusätzlich lehnt die App ändernde Anfragen ab, deren `Sec-Fetch-Site` nicht `same-origin` ist (ältere Browser: `Origin` muss zum Host passen).
 
@@ -220,6 +223,14 @@ Hochgeladene Dateien liegen unter `/data/blobs/`, jede einzeln verschlüsselt (X
 - Beim Lesen werden Größe und SHA-256 gegen die DB geprüft; eine veränderte, gekürzte oder vertauschte Datei wird abgelehnt.
 - Dateien ohne Eintrag (nach Löschen von Einträgen, Bereichen oder Konten) räumt die App selbst weg, beim Start gleicht sie Ablage und DB ab.
 - **Backup:** siehe „Backup und Wiederherstellung“. Von Hand kopiert gehören `/data/db/` und `/data/blobs/` zusammen (App vorher anhalten) und sind nur mit demselben Schlüssel (Schlüsseldatei oder Passphrase) lesbar.
+
+### Kontingent je Konto
+
+Damit niemand allein den Platz für alle verbraucht, hat jedes Konto eine Grenze: 10 GB und 20 000 Einträge, änderbar mit `KB_QUOTA_GB` und `KB_QUOTA_ENTRIES` (gilt nach einem Neustart). Den eigenen Stand zeigt die Seite **Konto**.
+
+- Gezählt wird, was ein Konto angelegt hat, auch in geteilten Bereichen: Dateien (auch gelöste Mail-Anhänge) und jede gespeicherte Fassung einer Notiz. Gleiche Dateien zählen bei jedem Eintrag voll, obwohl sie nur einmal gespeichert sind; sonst verriete der Verbrauch, ob es eine Datei anderswo schon gibt. Bereiche, in denen das Konto nicht mehr schreiben darf, zählen nicht mit.
+- Wer die Grenze erreicht, kann weiter lesen, herunterladen und löschen, aber nichts Neues ablegen. Passen die Anhänge einer Mail nicht alle hinein, legt die App keinen davon ab; die Mail selbst bleibt vollständig. Fehlende Anhänge holt die App nach einem Neustart nach, sobald wieder Platz ist.
+- Unabhängig davon nimmt die App nichts mehr an, wenn auf dem Datenträger weniger als 256 MB frei sind. So laufen Datenbank und Anmeldung weiter. Vorschaubilder, gelesene Texte und Backups zählen nicht zum Kontingent; für den Datenträger also mehr einplanen als die Summe der Konten.
 
 ## Profilbilder und Logo
 

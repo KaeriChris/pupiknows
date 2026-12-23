@@ -9,6 +9,8 @@
 //! secret“ werden nie zerlegt. Anhänge von Anhängen werden nicht weiter
 //! zerlegt (Tiefe 1).
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
@@ -17,8 +19,9 @@ use crate::{
     ablage::MAX_FILE,
     blobs,
     db::{Db, DbError},
-    entries::{self, NewFile, OUTLOOK_MSG},
+    entries::{self, NewFile, OUTLOOK_MSG, StoreError},
     extract::{ExtractError, Extractor, MsgPart},
+    quota::{self, Usage},
 };
 
 /// Es läuft höchstens ein Durchgang gleichzeitig.
@@ -212,6 +215,11 @@ pub async fn fill(db: &Db, x: &Extractor) -> usize {
                     Err(_) => break,
                 }
             }
+            Err(StoreError::Full(_)) => {
+                tracing::info!("Anhänge: Kontingent des Kontos reicht nicht");
+                skip_for_now(id);
+                continue;
+            }
             Err(e) => {
                 tracing::error!(error = %e, "Anhänge: Ablegen fehlgeschlagen");
                 skip_for_now(id);
@@ -239,6 +247,24 @@ enum Stored {
     Stopped(usize),
 }
 
+/// Anhänge, die unter der Nachricht noch fehlen, jeder Inhalt nur einmal.
+async fn missing(db: &Db, mail: i64, files: Vec<MsgPart>) -> Result<Vec<MsgPart>, DbError> {
+    db.call(move |c| {
+        let mut seen: HashSet<Vec<u8>> = c
+            .prepare(
+                "SELECT b.sha256 FROM entries e JOIN blobs b ON b.id = e.blob_id \
+                 WHERE e.parent_id = ?1",
+            )?
+            .query_map([mail], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(files
+            .into_iter()
+            .filter(|p| !p.data.is_empty() && seen.insert(Sha256::digest(&p.data).to_vec()))
+            .collect())
+    })
+    .await
+}
+
 /// Legt die Anhänge ab, jeden gleich mit der Nachricht verknüpft. Schon vorhandene (gleicher Inhalt
 /// unter derselben Nachricht, z. B. nach einem Abbruch) werden übersprungen.
 async fn store_parts(
@@ -247,26 +273,20 @@ async fn store_parts(
     space: i64,
     user: i64,
     files: Vec<MsgPart>,
-) -> Result<Stored, entries::StoreError> {
+) -> Result<Stored, StoreError> {
+    let files = missing(db, mail, files).await?;
+    // Alle oder keiner: Halb abgelegt kämen Anhänge wieder, die jemand gelöscht
+    // hat, um Platz für den Rest zu machen.
+    let add = Usage {
+        bytes: files.iter().map(|p| p.data.len() as u64).sum(),
+        entries: files.len() as u64,
+    };
+    let quota = db.quota();
+    db.call(move |c| quota::check(c, user, quota, add))
+        .await?
+        .map_err(StoreError::Full)?;
     let mut created = 0;
     for part in files {
-        if part.data.is_empty() {
-            continue;
-        }
-        let sha: [u8; 32] = Sha256::digest(&part.data).into();
-        let known = db
-            .call(move |c| {
-                Ok(c.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM entries e JOIN blobs b ON b.id = e.blob_id \
-                     WHERE e.parent_id = ?1 AND b.sha256 = ?2)",
-                    params![mail, sha.as_slice()],
-                    |r| r.get::<_, bool>(0),
-                )?)
-            })
-            .await?;
-        if known {
-            continue;
-        }
         let file_name = entries::normalize_file_name(&part.name).unwrap_or_else(|| "Anhang".into());
         let title = entries::normalize_title(
             &file_name
@@ -489,6 +509,21 @@ pub(crate) mod tests {
         assert!(child.filed);
         let back = db.call(move |c| related(c, child.id)).await.unwrap();
         assert_eq!(back.parent.map(|p| p.0), Some(m));
+
+        // Kontingent reicht nur für einen von zwei Anhängen: keiner kommt.
+        let two = mail(&[("c.txt", b"c".to_vec()), ("d.txt", b"d".to_vec())]);
+        let full = upload(anna, "voll.msg", two, false).await;
+        let entries = db
+            .call(move |c| Ok(quota::usage(c, anna)?.entries))
+            .await
+            .unwrap();
+        let tight = db.clone().with_quota(quota::Quota {
+            bytes: MAX_FILE,
+            entries: entries + 1,
+        });
+        assert_eq!(fill(&tight, &x).await, 0);
+        let rel = db.call(move |c| related(c, full)).await.unwrap();
+        assert!(rel.children.is_empty());
 
         // Geheime Nachricht: nie zerlegt; Bob ohne Schreibrecht: nichts abgelegt.
         let counts = db

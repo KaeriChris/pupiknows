@@ -61,11 +61,23 @@ pub fn create(
     Ok(c.last_insert_rowid())
 }
 
-/// Daten für die Anmeldung: Konto und Hash, nur für aktive Konten.
-pub fn for_login(c: &Connection, username: &str) -> Result<Option<(User, String)>, DbError> {
+/// Gespeichertes Passwort eines Kontos.
+#[derive(Debug, Clone)]
+pub struct StoredPassword {
+    /// Argon2-Hash.
+    pub hash: String,
+    /// Steigt mit jedem neuen Passwort ([`password_version`]).
+    pub version: i64,
+}
+
+/// Daten für die Anmeldung: Konto und Passwort, nur für aktive Konten.
+pub fn for_login(
+    c: &Connection,
+    username: &str,
+) -> Result<Option<(User, StoredPassword)>, DbError> {
     Ok(c.query_row(
-        "SELECT id, username, display_name, is_admin, password_hash FROM users \
-         WHERE username = ?1 AND disabled = 0",
+        "SELECT id, username, display_name, is_admin, password_hash, password_changed_at \
+         FROM users WHERE username = ?1 AND disabled = 0",
         [username],
         |r| {
             Ok((
@@ -76,7 +88,10 @@ pub fn for_login(c: &Connection, username: &str) -> Result<Option<(User, String)
                     is_admin: r.get(3)?,
                     avatar_version: None,
                 },
-                r.get(4)?,
+                StoredPassword {
+                    hash: r.get(4)?,
+                    version: r.get(5)?,
+                },
             ))
         },
     )
@@ -93,17 +108,30 @@ pub fn active_id(c: &Connection, username: &str) -> Result<Option<i64>, DbError>
     .optional()?)
 }
 
-/// Gespeicherter Hash eines aktiven Kontos.
-pub fn password_hash(c: &Connection, user_id: i64) -> Result<Option<String>, DbError> {
+/// Gespeichertes Passwort eines aktiven Kontos.
+pub fn stored_password(c: &Connection, user_id: i64) -> Result<Option<StoredPassword>, DbError> {
     Ok(c.query_row(
-        "SELECT password_hash FROM users WHERE id = ?1 AND disabled = 0",
+        "SELECT password_hash, password_changed_at FROM users WHERE id = ?1 AND disabled = 0",
         [user_id],
-        |r| r.get(0),
+        |r| {
+            Ok(StoredPassword {
+                hash: r.get(0)?,
+                version: r.get(1)?,
+            })
+        },
     )
     .optional()?)
 }
 
-/// Setzt einen neuen Hash. `changed` = vom Benutzer geändert (nicht nur neu berechnet).
+/// Stand des Passworts eines aktiven Kontos. Ist er nach der langsamen Prüfung
+/// noch derselbe, gilt das geprüfte Passwort noch; ein nur neu berechneter Hash
+/// ändert ihn nicht.
+pub fn password_version(c: &Connection, user_id: i64) -> Result<Option<i64>, DbError> {
+    Ok(stored_password(c, user_id)?.map(|p| p.version))
+}
+
+/// Setzt einen neuen Hash. `changed`: neues Passwort (nicht nur neu berechnet);
+/// es gilt als selbst gewählt, sonst danach [`require_password_change`] aufrufen.
 pub fn set_password_hash(
     c: &Connection,
     user_id: i64,
@@ -112,7 +140,9 @@ pub fn set_password_hash(
 ) -> Result<(), DbError> {
     if changed {
         c.execute(
-            "UPDATE users SET password_hash = ?2, password_changed_at = ?3 WHERE id = ?1",
+            "UPDATE users SET password_hash = ?2, \
+             password_changed_at = max(?3, password_changed_at + 1), \
+             must_change_password = 0 WHERE id = ?1",
             params![user_id, hash, token::now()],
         )?;
     } else {
@@ -121,6 +151,16 @@ pub fn set_password_hash(
             params![user_id, hash],
         )?;
     }
+    Ok(())
+}
+
+/// Verlangt ein eigenes Passwort, bevor das Konto die App nutzen kann
+/// (ASVS 6.4.1: vom Admin gesetzte Passwörter gelten nur für den Einstieg).
+pub fn require_password_change(c: &Connection, user_id: i64) -> Result<(), DbError> {
+    c.execute(
+        "UPDATE users SET must_change_password = 1 WHERE id = ?1",
+        [user_id],
+    )?;
     Ok(())
 }
 

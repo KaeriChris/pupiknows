@@ -58,6 +58,8 @@ services:
       KB_TRUST_GATEWAY: ${KB_TRUST_GATEWAY:-false}
       KB_SESSION_IDLE_HOURS: ${KB_SESSION_IDLE_HOURS:-12}
       KB_SESSION_MAX_DAYS: ${KB_SESSION_MAX_DAYS:-14}
+      KB_QUOTA_GB: ${KB_QUOTA_GB:-10}
+      KB_QUOTA_ENTRIES: ${KB_QUOTA_ENTRIES:-20000}
       KB_LOG: ${KB_LOG:-info}
     secrets:
       - kb_master_key
