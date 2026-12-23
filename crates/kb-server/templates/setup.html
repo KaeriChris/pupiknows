@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Einrichtung{% endblock %}
+{% block content %}
+<section class="card wizard">
+  <p class="eyebrow">Einrichtung · Schritt {% if let Some(s) = v.step %}{{ s.number() }}{% else %}1{% endif %} von 6</p>
+  <ol class="steps" aria-hidden="true">
+    {%- for n in 1..=6 %}
+    <li class="{% if let Some(s) = v.step %}{% if n < s.number() %}done{% elif n == s.number() %}now{% endif %}{% elif n == 1 %}now{% endif %}"></li>
+    {%- endfor %}
+  </ol>
+  {%- if let Some(e) = v.error %}
+  <p class="alert" role="alert">{{ e }}</p>
+  {%- endif %}
+
+  {%- match v.step %}
+  {%- when None %}
+  <h1>Willkommen</h1>
+  <p class="lead">Zum Start braucht es den Einmal-Code aus dem Log des Containers. So kann nur einrichten, wer Zugriff auf den Server hat.</p>
+  <p class="hint"><code>docker compose logs knowledgebase | grep Einrichtungs-Code</code></p>
+  <form method="post" action="/einrichtung" class="stack">
+    <label>Einmal-Code
+      <input name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="32" placeholder="XXXX-XXXX-XXXX" required autofocus>
+    </label>
+    <button type="submit" class="btn">Weiter</button>
+  </form>
+
+  {%- when Some(step) %}
+  <form method="post" action="/einrichtung" class="stack">
+    <input type="hidden" name="csrf" value="{{ v.csrf }}">
+    {%- match step %}
+    {%- when setup::Step::Subtitle %}
+    <h1>Name</h1>
+    <p class="lead">Die App heißt <strong>Knowledgebase</strong>. Ein Untertitel macht sie zu eurer, z. B. „Familienwissen“. Er ist optional.</p>
+    {%- if v.subtitle_locked %}
+    <p class="hint">Festgelegt über <code>KB_SUBTITLE</code>: <strong>{{ v.subtitle }}</strong></p>
+    {%- else %}
+    <label>Untertitel (optional)
+      <input name="subtitle" value="{{ v.subtitle }}" maxlength="80" autofocus>
+    </label>
+    {%- endif %}
+
+    {%- when setup::Step::Admin %}
+    <h1>Admin-Konto</h1>
+    <p class="lead">Das erste Konto verwaltet die Knowledgebase. Ein Standard-Konto gibt es nicht.</p>
+    <label>Benutzername
+      <input name="username" value="{{ v.username }}" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}" required autofocus>
+      <span class="hint">3 bis 32 Zeichen: a–z, 0–9, Punkt, Unterstrich, Bindestrich.</span>
+    </label>
+    <label>Anzeigename (optional)
+      <input name="display_name" value="{{ v.display_name }}" maxlength="64" autocomplete="name">
+    </label>
+    <label>Passwort
+      <input name="password" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="128" required data-strength="pw-meter">
+      <span class="meter" id="pw-meter" aria-live="polite"><span class="meter-bar"></span><span class="meter-text">Mindestens {{ min_password }} Zeichen. Ein Satz aus mehreren Wörtern ist stark und gut zu merken.</span></span>
+    </label>
+    <label>Passwort wiederholen
+      <input name="password2" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="128" required>
+    </label>
+
+    {%- when setup::Step::Network %}
+    <h1>Netze und Hostnamen</h1>
+    <p class="lead">Nur diese Netze und Hostnamen werden angenommen. Alles andere lehnt die App selbst ab.</p>
+    <dl class="facts">
+      {%- for (k, val) in v.network %}
+      <dt>{{ k }}</dt><dd>{{ val }}</dd>
+      {%- endfor %}
+      <dt>Dieser Browser</dt><dd>{{ v.client_ip }}</dd>
+    </dl>
+    <p class="hint">Die Werte aus der <code>.env</code> gelten immer. Hier lassen sich weitere ergänzen, z. B. ein VPN-Netz wie <code>100.64.0.0/10</code> oder ein Name wie <code>kb.home.arpa</code>.</p>
+    <label>Zusätzliche Netze (eins pro Zeile, optional)
+      <textarea name="networks" rows="3" spellcheck="false" autocapitalize="none" maxlength="4096" placeholder="100.64.0.0/10">{{ v.extra_networks }}</textarea>
+      <span class="hint">IPv4 mindestens /8, IPv6 mindestens /32. Öffentliche Netze nur, wenn wirklich nötig.</span>
+    </label>
+    <label>Zusätzliche Hostnamen (einer pro Zeile, optional)
+      <textarea name="hosts" rows="3" spellcheck="false" autocapitalize="none" maxlength="4096" placeholder="kb.home.arpa">{{ v.extra_hosts }}</textarea>
+      <span class="hint">Neue Hostnamen kommen beim nächsten Neustart ins selbst signierte Zertifikat.</span>
+    </label>
+
+    {%- when setup::Step::Key %}
+    <h1>Schlüssel</h1>
+    {%- if v.passphrase_mode %}
+    <p class="lead">Tresor-Modus: Der Schlüssel entsteht aus einer Passphrase und liegt nur im Speicher. Nach jedem Neustart muss sie einmal eingegeben werden.</p>
+    {%- if v.passphrase_set %}
+    <p class="ok">Die Passphrase ist gesetzt. Zum Ändern hier eine neue eingeben, sonst einfach weiter.</p>
+    {%- endif %}
+    <p class="alert">Ohne Passphrase sind alle Daten verloren. Es gibt keine Wiederherstellung.</p>
+    <label>Tresor-Passphrase
+      <input name="passphrase" type="password" autocomplete="new-password" minlength="{{ min_passphrase }}" maxlength="128"{% if !v.passphrase_set %} required{% endif %} data-strength="pp-meter" data-min="{{ min_passphrase }}">
+      <span class="meter" id="pp-meter" aria-live="polite"><span class="meter-bar"></span><span class="meter-text">Mindestens {{ min_passphrase }} Zeichen, am besten mehrere Wörter.</span></span>
+    </label>
+    <label>Passphrase wiederholen
+      <input name="passphrase2" type="password" autocomplete="new-password" maxlength="128">
+    </label>
+    <label class="check"><input type="checkbox" name="confirm" value="yes"> Ich habe die Passphrase sicher notiert.</label>
+    {%- else %}
+    <p class="lead">Schlüsseldatei-Modus: Der Schlüssel liegt als Docker-Secret unter <code>{{ v.key_file }}</code>. Die App startet damit von selbst.</p>
+    <p class="alert">Die Schlüsseldatei getrennt von den Daten sichern. Ohne sie sind DB und Backups nicht lesbar.</p>
+    <p class="hint">Für den Tresor-Modus vor der Einrichtung <code>KB_KEY_MODE=passphrase</code> setzen.</p>
+    {%- endif %}
+
+    {%- when setup::Step::Summary %}
+    <h1>Zusammenfassung</h1>
+    <dl class="facts">
+      <dt>Name</dt><dd>Knowledgebase{% if !v.subtitle.is_empty() %} · {{ v.subtitle }}{% endif %}</dd>
+      <dt>Admin</dt><dd>{{ v.display_name }} ({{ v.username }})</dd>
+      {%- for (k, val) in v.network %}
+      <dt>{{ k }}</dt><dd>{{ val }}</dd>
+      {%- endfor %}
+      <dt>Zusätzliche Netze</dt><dd>{% if v.extra_networks.is_empty() %}keine{% else %}{{ v.extra_networks }}{% endif %}</dd>
+      <dt>Zusätzliche Hostnamen</dt><dd>{% if v.extra_hosts.is_empty() %}keine{% else %}{{ v.extra_hosts }}{% endif %}</dd>
+      <dt>Schlüssel</dt><dd>{% if v.passphrase_mode %}Tresor-Passphrase{% else %}Schlüsseldatei {{ v.key_file }}{% endif %}</dd>
+    </dl>
+    {%- endmatch %}
+
+    <div class="actions">
+      {%- if *step == setup::Step::Summary %}
+      <button type="submit" name="action" value="finish" class="btn">Einrichtung abschließen</button>
+      {%- else %}
+      <button type="submit" name="action" value="next" class="btn">Weiter</button>
+      {%- endif %}
+      {%- if *step != setup::Step::Subtitle %}
+      <button type="submit" name="action" value="back" class="btn-quiet" formnovalidate>Zurück</button>
+      {%- endif %}
+    </div>
+  </form>
+  {%- endmatch %}
+</section>
+{% endblock %}

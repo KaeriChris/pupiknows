@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{% if id.is_some() %}Notiz bearbeiten{% else %}Neue Notiz{% endif %}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a>{% if let Some(i) = id %} › <a href="/notiz/{{ i }}">Notiz</a>{% endif %}</p>
+<h1>{% if id.is_some() %}Notiz bearbeiten{% else %}Neue Notiz{% endif %}</h1>
+{%- if let Some(m) = error %}
+<p class="alert" role="alert">{{ m }}</p>
+{%- endif %}
+{%- if let Some(k) = conflict %}
+<p class="alert" role="alert">Noch nicht gespeichert: {{ k.author }} hat diese Notiz am {{ k.when }} geändert, während du sie bearbeitet hast.</p>
+<section class="card">
+  <h2>Was dein Speichern ändern würde</h2>
+  <p class="hint">Verglichen mit dem <a href="/notiz/{{ id.unwrap_or_default() }}" target="_blank" rel="noopener">neuen Stand</a>. Zeilen mit − stehen nur dort: Übernimm unten, was bleiben soll, und speichere dann. Beide Fassungen bleiben im Verlauf.</p>
+  {%- if let Some(cmp) = k.cmp %}
+  {% include "diff.html" %}
+  {%- else %}
+  <p class="hint">Der Vergleich geht gerade nicht. Öffne den neuen Stand und vergleiche selbst, bevor du speicherst.</p>
+  {%- endif %}
+</section>
+{%- endif %}
+<form method="post" action="{% if let Some(i) = id %}/notiz/{{ i }}/bearbeiten{% else %}/notiz/neu{% endif %}" class="card stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {%- if id.is_some() %}
+  <input type="hidden" name="stand" value="{{ stand }}">
+  {%- else %}
+  <label>Bereich
+    <select name="space" required>
+      {%- for t in targets %}
+      <option value="{{ t.id }}"{% if t.id == space %} selected{% endif %}>{{ t.name }}</option>
+      {%- endfor %}
+    </select>
+  </label>
+  {%- endif %}
+  <label>Titel
+    <input name="title" value="{{ title }}" maxlength="200" required>
+  </label>
+  <label>Text (Markdown)
+    <textarea name="body" rows="18" maxlength="{{ max }}" class="note-editor">
+{# Der Browser verwirft den ersten Zeilenumbruch im Feld. #}{{ body }}</textarea>
+  </label>
+  <span class="hint">Überschriften mit #, Listen mit -, Links als [Text](https://…). HTML wird als Text gezeigt, Bilder als Link.</span>
+  <div class="button-row">
+    <button type="submit" name="action" value="speichern" class="btn">Speichern</button>
+    <button type="submit" name="action" value="vorschau" class="btn-quiet" formnovalidate>Vorschau</button>
+  </div>
+</form>
+{%- if let Some(p) = preview %}
+<section class="card">
+  <h2>Vorschau</h2>
+  <div class="note-body" hx-disable>{{ p|safe }}</div>
+  <p class="hint">Noch nicht gespeichert.</p>
+</section>
+{%- endif %}
+{% endblock %}

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Bereiche{% endblock %}
+{% block content %}
+<h1>Bereiche</h1>
+<p class="lead">Dein privater Bereich gehört nur dir. Geteilte Bereiche haben Mitglieder mit den Rollen Lesen, Schreiben oder Verwalten.</p>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if let Some(e) = error %}
+<p class="alert" role="alert">{{ e }}</p>
+{%- endif %}
+
+<section class="card">
+  <h2>Deine Bereiche</h2>
+  <table class="table">
+    <thead><tr><th>Name</th><th>Art</th><th>Deine Rolle</th><th>Mitglieder</th></tr></thead>
+    <tbody>
+    {%- for r in rows %}
+      <tr>
+        <td><a href="/bereiche/{{ r.space.id }}">{{ r.space.name }}</a></td>
+        <td>{% if r.space.is_private() %}<span class="badge">privat</span>{% else %}geteilt{% endif %}</td>
+        <td>{% if r.space.is_private() %}Besitzer{% else %}{{ r.space.role.label() }}{% endif %}</td>
+        <td>{{ r.members }}</td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Neuer geteilter Bereich</h2>
+  <form method="post" action="/bereiche" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name
+      <input name="name" value="{{ new_name }}" maxlength="64" required>
+    </label>
+    <span class="hint">Du bekommst die Rolle „Verwalten“ und kannst dann Mitglieder einladen.</span>
+    <button type="submit" class="btn">Bereich anlegen</button>
+  </form>
+</section>
+{% endblock %}

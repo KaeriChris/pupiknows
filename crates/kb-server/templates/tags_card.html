@@ -1,0 +1,40 @@
+{#- Tags eines Eintrags. Erwartet: tags, tags_action, suggestions, can_write, csrf. -#}
+<section class="card">
+  <h2>Tags</h2>
+  {%- if tags.is_empty() %}
+  <p class="hint">Noch keine Tags.</p>
+  {%- else %}
+  <ul class="tag-list">
+    {%- for (t, u) in tags %}
+    <li class="tag">
+      <a href="/suche?tag={{ u }}">{{ t }}</a>
+      {%- if can_write %}
+      <form method="post" action="{{ tags_action }}/entfernen" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="tag" value="{{ t }}">
+        <button type="submit" class="tag-remove" aria-label="Tag {{ t }} entfernen">×</button>
+      </form>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if tags.len() >= 30 %}
+  <p class="hint">Mehr als 30 Tags gehen nicht. Weitere Tags aus Regeln entfallen.</p>
+  {%- endif %}
+  {%- if can_write %}
+  <form method="post" action="{{ tags_action }}" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Tags hinzufügen
+      <input name="tags" list="tag-vorschlaege" maxlength="1600" autocomplete="off" placeholder="z. B. Strom, Vertrag">
+    </label>
+    <datalist id="tag-vorschlaege">
+      {%- for s in suggestions %}
+      <option value="{{ s }}">
+      {%- endfor %}
+    </datalist>
+    <span class="hint">Mehrere durch Kommas trennen. Bis 30 Tags, je bis 50 Zeichen.</span>
+    <button type="submit" class="btn-quiet">Hinzufügen</button>
+  </form>
+  {%- endif %}
+</section>

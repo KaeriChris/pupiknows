@@ -1,0 +1,9 @@
+/target/
+/data/
+/secrets/
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+.env

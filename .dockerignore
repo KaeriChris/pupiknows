@@ -1,0 +1,9 @@
+target/
+.git/
+data/
+secrets/
+.env
+*.pem
+*.key
+docs/
+rust-toolchain.toml

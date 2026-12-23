@@ -1,0 +1,88 @@
+# Knowledgebase – gehärtete Compose-Vorlage.
+#
+# Start:   docker compose up -d --build
+#          (baut das Image selbst; ohne --build mit fertigem Image, siehe KB_IMAGE)
+# Update:  KB_IMAGE in .env auf die neue Version setzen, dann
+#          docker compose pull && docker compose up -d --no-build
+#          (Ablauf und Image-Tags: docs/betrieb.md, „Versionen und Releases“)
+#
+# Vor dem ersten Start den Hauptschlüssel anlegen (nur für die App lesbar):
+#   install -d -m 0700 secrets
+#   head -c 32 /dev/urandom | base64 > secrets/kb_master_key
+#   chown 10001:10001 secrets/kb_master_key && chmod 0400 secrets/kb_master_key
+# Ohne diesen Schlüssel sind DB und Backups nicht lesbar: sicher getrennt aufbewahren!
+#
+# Werte in einer .env-Datei neben dieser Datei setzen, z. B.:
+#   KB_BIND_ADDRESS=192.168.1.10   # Pflicht: Host-Adresse im Heimnetz
+#   KB_IMAGE=ghcr.io/kaerichris/pupiknows:0.1.0-alpha.1   # veröffentlichtes Image
+#   KB_PORT=8080
+#   KB_SUBTITLE=Familienwissen
+#   KB_ALLOWED_NETWORKS=10.8.0.0/24   # z. B. VPN-Netz, falls nicht privat
+#   KB_TRUSTED_HOSTS=kb.home.arpa
+#
+# Erster Start: Einmal-Code für die Einrichtung steht im Log:
+#   docker compose logs knowledgebase | grep Einrichtungs-Code
+#
+# Achtung: Docker-Ports umgehen ufw. Deshalb nie 0.0.0.0 eintragen, wenn der
+# Host im Internet hängt; die App prüft die Netze zusätzlich selbst.
+# Aufrufe vom Docker-Host selbst über localhost laufen über docker-proxy und
+# werden abgewiesen (siehe docs/betrieb.md, „Standard-Gateway gesperrt“);
+# vom Host aus die LAN-Adresse verwenden.
+
+name: knowledgebase
+
+services:
+  knowledgebase:
+    build: .
+    image: ${KB_IMAGE:-knowledgebase:local}
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 2
+    ulimits:
+      nofile: { soft: 4096, hard: 4096 }
+    ports:
+      - "${KB_BIND_ADDRESS:?KB_BIND_ADDRESS in .env setzen (LAN-Adresse des Hosts)}:${KB_PORT:-8080}:8080"
+    environment:
+      KB_SUBTITLE: ${KB_SUBTITLE:-}
+      KB_ALLOWED_NETWORKS: ${KB_ALLOWED_NETWORKS:-}
+      KB_TRUSTED_HOSTS: ${KB_TRUSTED_HOSTS:-}
+      KB_TRUSTED_PROXIES: ${KB_TRUSTED_PROXIES:-}
+      KB_TRUST_GATEWAY: ${KB_TRUST_GATEWAY:-false}
+      KB_SESSION_IDLE_HOURS: ${KB_SESSION_IDLE_HOURS:-12}
+      KB_SESSION_MAX_DAYS: ${KB_SESSION_MAX_DAYS:-14}
+      KB_LOG: ${KB_LOG:-info}
+    secrets:
+      - kb_master_key
+    volumes:
+      - kb-data:/data
+    networks:
+      - kb-net
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+networks:
+  # Kein NAT nach außen: veröffentlichte Ports funktionieren, aber der Container
+  # bekommt keinen Weg ins Internet (getestet, siehe docs/betrieb.md).
+  kb-net:
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.name: kb0
+
+secrets:
+  kb_master_key:
+    file: ./secrets/kb_master_key
+
+volumes:
+  kb-data:

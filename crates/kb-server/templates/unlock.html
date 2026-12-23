@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Entsperren{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Entsperren</h1>
+  <p class="lead">Die Daten sind verschlüsselt. Nach einem Neustart braucht die Knowledgebase einmal die Tresor-Passphrase.</p>
+  {%- if let Some(e) = error %}
+  <p class="alert" role="alert">{{ e }}</p>
+  {%- endif %}
+  <form method="post" action="/entsperren" class="stack">
+    <label>Tresor-Passphrase
+      <input name="passphrase" type="password" autocomplete="off" maxlength="512" required autofocus>
+    </label>
+    <button type="submit" class="btn">Entsperren</button>
+  </form>
+  <p class="hint">Das Ableiten des Schlüssels dauert ein paar Sekunden.</p>
+</section>
+{% endblock %}

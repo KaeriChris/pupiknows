@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Version {{ v.number }}: {{ v.title }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a> › <a href="/notiz/{{ id }}">Notiz</a> › <a href="/notiz/{{ id }}/verlauf">Verlauf</a></p>
+<h1 class="entry-title">{{ v.title }}</h1>
+<p class="lead">Version {{ v.number }}{% if v.number == current %} (aktuell){% endif %} · {{ v.when }} · {{ v.author }}{% if let Some(r) = v.restored_from %} · zurückgesetzt auf Version {{ r }}{% endif %}</p>
+{%- if let Some(m) = error %}
+<p class="alert" role="alert">{{ m }}</p>
+{%- endif %}
+<section class="card">
+  <h2>{% if with_current %}Unterschied zur aktuellen Version {{ current }}{% else if let Some(b) = before %}Änderung gegenüber Version {{ b }}{% else %}Änderung in dieser Version{% endif %}</h2>
+  {%- if v.number != current %}
+  <p>{% if with_current %}<a href="/notiz/{{ id }}/version/{{ v.number }}">{% if let Some(b) = before %}Änderung gegenüber Version {{ b }} zeigen{% else %}Änderung in dieser Version zeigen{% endif %}</a>{% else %}<a href="/notiz/{{ id }}/version/{{ v.number }}?mit=aktuell">Unterschied zur aktuellen Version zeigen</a>{% endif %}</p>
+  {%- endif %}
+  {%- if let Some(cmp) = compared %}
+  {% include "diff.html" %}
+  {%- else if v.number == 1 %}
+  <p class="hint">Das ist die erste Version.</p>
+  {%- else %}
+  <p class="hint">Die Version davor ist nicht mehr gespeichert.</p>
+  {%- endif %}
+</section>
+<section class="card">
+  <h2>Inhalt</h2>
+  <div class="note-body" hx-disable>{{ html|safe }}</div>
+</section>
+{%- if can_write && v.number != current %}
+<section class="card">
+  <h2>Zurücksetzen</h2>
+  <form method="post" action="/notiz/{{ id }}/version/{{ v.number }}/zuruecksetzen" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="stand" value="{{ current }}">
+    <p class="hint">Titel und Text dieser Version werden wieder aktuell. Das legt eine neue Version an, die jetzige bleibt im Verlauf.</p>
+    <p><button type="submit" class="btn">Auf Version {{ v.number }} zurücksetzen</button></p>
+  </form>
+</section>
+<section class="card">
+  <h2>Endgültig löschen</h2>
+  <form method="post" action="/notiz/{{ id }}/version/{{ v.number }}/loeschen" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="hint">Titel und Text dieser Version verschwinden für alle und lassen sich nicht zurückholen. Willst du etwas Vertrauliches entfernen, sieh auch in den anderen Versionen nach: Jede enthält den ganzen Text.</p>
+    <label class="check"><input type="checkbox" name="confirm" value="ja" required> Ja, Version {{ v.number }} endgültig löschen</label>
+    <p><button type="submit" class="btn-danger">Löschen</button></p>
+  </form>
+</section>
+{%- endif %}
+{% endblock %}

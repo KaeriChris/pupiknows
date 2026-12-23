@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Bereiche{% endblock %}
+{% block content %}
+{% include "admin_tabs.html" %}
+
+<section class="card">
+  <h2>Geteilte Bereiche</h2>
+  <p class="hint">Hier stehen nur Namen und Mitglieder. Inhalte sehen auch Admins nur, wenn sie selbst Mitglied sind. Private Bereiche erscheinen hier nicht. Hat ein Bereich niemanden Aktives mit „Verwalten“, kannst du einem vorhandenen aktiven Mitglied die Verwaltung geben (nicht dir selbst); neue Konten lassen sich so nicht hineinbringen. Ein Bereich ganz ohne Mitglieder lässt sich löschen.</p>
+  <table class="table">
+    <thead><tr><th>Name</th><th>Mitglieder</th><th>Verwalten</th><th><span class="sr-only">Aktion</span></th></tr></thead>
+    <tbody>
+    {%- for r in v.rows %}
+      <tr{% if r.orphaned %} class="warn"{% endif %}>
+        <td>{{ r.name }}</td>
+        <td>{{ r.members }}</td>
+        <td>
+          {%- for (name, disabled) in r.managers %}{% if !loop.first %}, {% endif %}{{ name }}{% if *disabled %} (gesperrt){% endif %}{% endfor %}
+          {%- if r.managers.is_empty() %}niemand{% endif %}
+        </td>
+        <td>
+          {%- if r.orphaned %}
+          {%- if !r.candidates.is_empty() %}
+          <form method="post" action="/admin/bereiche/{{ r.id }}/verwalter" class="row-actions">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <label>Mitglied
+              <select name="user_id">
+                {%- for (uid, name) in r.candidates %}
+                <option value="{{ uid }}">{{ name }}</option>
+                {%- endfor %}
+              </select>
+            </label>
+            <button type="submit" class="btn-quiet">Verwaltung geben</button>
+          </form>
+          {%- else if r.members == 0 %}
+          <form method="post" action="/admin/bereiche/{{ r.id }}/loeschen" class="row-actions">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit" class="btn-quiet">Leeren Bereich löschen</button>
+          </form>
+          {%- else %}
+          <span class="hint">Keine aktiven Mitglieder</span>
+          {%- endif %}
+          {%- endif %}
+        </td>
+      </tr>
+    {%- else %}
+      <tr><td colspan="4">Noch keine geteilten Bereiche.</td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

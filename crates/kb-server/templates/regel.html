@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}{% if id.is_some() %}Regel ändern{% else %}Neue Regel{% endif %}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/bereiche/{{ space_id }}">{{ space_name }}</a> › <a href="/bereiche/{{ space_id }}/regeln">Regeln</a></p>
+<h1>{% if id.is_some() %}Regel ändern{% else %}Neue Regel{% endif %}</h1>
+{%- if let Some(e) = error %}
+<p class="alert" role="alert">{{ e }}</p>
+{%- endif %}
+{%- if let Some(t) = test %}
+<section class="card" aria-live="polite">
+  <h2>Test: {% if t.hit %}trifft zu{% else %}trifft nicht zu{% endif %}</h2>
+  {%- if t.checks.is_empty() %}
+  <p class="hint">Keine Bedingung: Die Regel trifft auf jede Datei zu.</p>
+  {%- else %}
+  <ul class="plain-list">
+    {%- for c in t.checks %}
+    <li>{% if c.ok %}✓{% else %}✗{% endif %} {{ c.what }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</section>
+{%- endif %}
+<form method="post" action="{{ action() }}" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <section class="card stack">
+    <label>Name
+      <input name="name" value="{{ form.name }}" maxlength="100" required autocomplete="off">
+    </label>
+    <label class="check"><input type="checkbox" name="enabled" value="ja"{% if form.enabled.is_some() %} checked{% endif %}> Aktiv</label>
+  </section>
+  <fieldset class="card stack">
+    <legend>Wenn (alle gesetzten Bedingungen)</legend>
+    <div class="field-row">
+      <label>Inhalt
+        <select name="match_kind">
+          {%- for k in kinds %}
+          <option value="{{ k.as_str() }}"{% if form.match_kind == k.as_str() %} selected{% endif %}>{{ k.label() }}</option>
+          {%- endfor %}
+        </select>
+      </label>
+      <label>Suchbegriff <span class="hint">(leer bei „Inhalt egal“)</span>
+        <input name="pattern" value="{{ form.pattern }}" maxlength="500" autocomplete="off">
+      </label>
+    </div>
+    <details class="info"><summary aria-label="Mehr zu den Bedingungen">?</summary>
+      <span>„Eines der Wörter“ und „alle Wörter“ vergleichen ganze Wörter, getrennt durch Leerzeichen oder Komma, Groß/Klein egal. Begriffe wie „E-Mail“ oder „A-123“ bleiben zusammen. „Enthält genau“ sucht den Wortlaut, Leerraum egal, und findet ihn auch mitten im Wort („rat“ in „beraten“). Der reguläre Ausdruck folgt der Rust-Syntax (ohne Rückverweise); ^ und $ stehen für Anfang und Ende einer Zeile. Inhalt gibt es bei PDF mit Text, Textdateien, JSON und Outlook-Nachrichten, nicht bei Bildern und eingescannten PDFs.</span>
+    </details>
+    <div class="field-row">
+      <label>Dateityp
+        <select name="file_type">
+          <option value="">egal</option>
+          {%- for t in file_types %}
+          <option value="{{ t.as_str() }}"{% if form.file_type == t.as_str() %} selected{% endif %}>{{ t.label() }}</option>
+          {%- endfor %}
+        </select>
+      </label>
+      <label>Dateiname enthält <span class="hint">(optional)</span>
+        <input name="name_has" value="{{ form.name_has }}" maxlength="200" autocomplete="off">
+      </label>
+      <label>Absender enthält <span class="hint">(optional)</span>
+        <input name="sender_has" value="{{ form.sender_has }}" maxlength="200" autocomplete="off">
+      </label>
+    </div>
+    <label class="check"><input type="checkbox" name="every" value="ja"{% if form.every.is_some() %} checked{% endif %}> Gilt für jede Datei (nur nötig, wenn keine Bedingung gesetzt ist)</label>
+  </fieldset>
+  <fieldset class="card stack">
+    <legend>Dann</legend>
+    <label>Tags anhängen <span class="hint">(durch Kommas getrennt)</span>
+      <input name="add_tags" value="{{ form.add_tags }}" maxlength="1600" autocomplete="off">
+    </label>
+    <label>Dokumentart setzen <span class="hint">(nur, wenn niemand den Ort selbst gewählt hat)</span>
+      <select name="doc_type">
+        <option value="">nicht ändern</option>
+        {%- for t in types %}
+        <option value="{{ t.id }}"{% if form.is_type(t.id) %} selected{% endif %}>{{ t.name }}</option>
+        {%- endfor %}
+      </select>
+    </label>
+    <span class="hint">Die Datei wandert in den festen Ordner dieser Dokumentart, bei einer Mail samt Anhängen. Ist schon eine Dokumentart oder ein freier Ordner gewählt, bleibt alles, wo es ist. Wollen mehrere Regeln verschiedene Dokumentarten setzen, fragt die App nach.</span>
+  </fieldset>
+  <fieldset class="card stack">
+    <legend>Testen <span class="hint">(optional, wird nicht gespeichert)</span></legend>
+    <label>Beispieltext
+      <textarea name="sample_text" rows="5" maxlength="20000">{{ form.sample_text }}</textarea>
+    </label>
+    <div class="field-row">
+      <label>Dateiname <input name="sample_name" value="{{ form.sample_name }}" maxlength="200" autocomplete="off"></label>
+      <label>Absender <input name="sample_sender" value="{{ form.sample_sender }}" maxlength="200" autocomplete="off"></label>
+      <label>Dateityp
+        <select name="sample_type">
+          <option value="">unbekannt</option>
+          {%- for t in file_types %}
+          <option value="{{ t.as_str() }}"{% if form.sample_type == t.as_str() %} selected{% endif %}>{{ t.label() }}</option>
+          {%- endfor %}
+        </select>
+      </label>
+    </div>
+  </fieldset>
+  <p class="button-row">
+    <button type="submit" name="action" value="speichern" class="btn">Speichern</button>
+    <button type="submit" name="action" value="testen" class="btn-quiet" formnovalidate>Testen</button>
+  </p>
+</form>
+{%- if let Some(rid) = id %}
+<section class="card">
+  <h2>Löschen</h2>
+  <form method="post" action="/regeln/{{ rid }}/loeschen" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="confirm" value="ja" required> Ja, diese Regel löschen</label>
+    <button type="submit" class="btn-danger">Löschen</button>
+  </form>
+  <p class="hint">Schon gesetzte Tags und Dokumentarten bleiben. Offene Fragen, an denen die Regel beteiligt ist, werden neu ausgewertet.</p>
+</section>
+{%- endif %}
+{% endblock %}

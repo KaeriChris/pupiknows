@@ -1,0 +1,240 @@
+{% extends "base.html" %}
+{% block title %}{{ e.title }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/ablage">Ablage</a></p>
+<h1 class="entry-title">{{ e.title }}</h1>
+<p class="lead">{{ e.space_name }}
+  {%- if let Some((pid, ptitle)) = related.parent %} · Anhang von <a href="/eintrag/{{ pid }}">{{ ptitle }}</a>{% endif %}</p>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if let Some(m) = error %}
+<p class="alert" role="alert">{{ m }}</p>
+{%- endif %}
+
+{%- if can_write && !place.choices.is_empty() %}
+<section class="card">
+  <h2>Welche Regel soll gelten?</h2>
+  <p>Regeln dieses Bereichs wollen verschiedene Dokumentarten setzen. Mit deiner Wahl wandert die Datei in den passenden Ordner{% if !related.children.is_empty() %}, ihre Anhänge kommen mit{% endif %}.</p>
+  {%- let choices = &place.choices %}
+  {%- let action = answer_action() %}
+  {%- let back = "" %}
+  {% include "regel_antwort.html" %}
+</section>
+{%- endif %}
+
+<div{% if e.image || !e.viewer.name().is_empty() %} class="split"{% endif %}>
+<div class="split-view">
+{%- if e.image %}
+<figure class="entry-image">
+  <a href="/eintrag/{{ e.id }}/vorschau/gross"><img src="/eintrag/{{ e.id }}/vorschau/gross" alt="{{ e.title }}"></a>
+  <figcaption class="hint">Vorschau ohne Metadaten. Fehlt sie, wird sie gerade erstellt oder die Datei ist kein lesbares Bild.</figcaption>
+</figure>
+{%- endif %}
+
+{%- match e.viewer %}
+{%- when Viewer::Pdf | Viewer::Json %}
+<section class="card">
+  <h2>Ansicht</h2>
+  <div class="viewer" data-viewer="{{ e.viewer.name() }}" data-src="/eintrag/{{ e.id }}/datei" data-static="{{ layout.static_base }}">
+    <p class="hint">Die Ansicht braucht JavaScript. Herunterladen geht immer.</p>
+  </div>
+</section>
+<script type="module" src="{{ layout.static_base }}/viewer.mjs"></script>
+{%- when Viewer::TooLarge %}
+<section class="card">
+  <h2>Ansicht</h2>
+  <p class="hint">Die Datei ist zu groß für die Ansicht im Browser. Bitte herunterladen.</p>
+</section>
+{%- when Viewer::None %}
+{%- endmatch %}
+
+</div>
+<div>
+<section class="card">
+  <h2>Datei</h2>
+  <table class="table props">
+    <tbody>
+      {%- if let Some(f) = e.file_name %}
+      <tr><th>Dateiname</th><td>{{ f }}</td></tr>
+      {%- endif %}
+      <tr><th>Art</th><td>{{ e.media_type }}</td></tr>
+      <tr><th>Größe</th><td>{{ e.size }}</td></tr>
+      <tr><th>Bereich</th><td><a href="/bereiche/{{ e.space_id }}">{{ e.space_name }}</a></td></tr>
+      <tr><th>Abgelegt</th><td>{{ e.created }}{% if let Some(a) = e.author %} von {{ a }}{% endif %}</td></tr>
+      {%- if let Some(u) = e.updated %}
+      <tr><th>Geändert</th><td>{{ u }}</td></tr>
+      {%- endif %}
+    </tbody>
+  </table>
+  <p class="button-row"><a class="btn" href="/eintrag/{{ e.id }}/datei" download>Herunterladen</a>
+  {%- if e.mail %} <a class="btn-quiet" href="/eintrag/{{ e.id }}/mail">Mail anzeigen und drucken</a>{% endif %}</p>
+  {%- if e.viewer.name().is_empty() %}
+  <p class="hint">Das Original wird immer heruntergeladen, nie im Browser geöffnet.</p>
+  {%- else %}
+  <p class="hint">Die Ansicht zeigt nur den Inhalt und führt nichts aus der Datei aus. Das Original wird immer heruntergeladen.</p>
+  {%- endif %}
+</section>
+
+{%- match text %}
+{%- when texts::State::NotApplicable %}
+{%- when texts::State::Secret %}
+<section class="card">
+  <h2>Inhaltssuche</h2>
+  <p class="hint">Top secret: Der Inhalt wird nicht maschinell gelesen und nicht gespeichert.{% if e.mail %} Die Mail-Ansicht liest sie nur nach Warnung und Bestätigung einmal, ohne zu speichern.{% endif %}</p>
+</section>
+{%- when texts::State::Off %}
+<section class="card">
+  <h2>Inhaltssuche</h2>
+  <p class="hint">Aus: Der Inhalt dieser Datei ist nicht gespeichert und nicht im Volltext durchsuchbar. Gefunden wird sie über Titel, Tags und Angaben.</p>
+  {%- if can_write %}
+  <form method="post" action="/eintrag/{{ e.id }}/inhaltssuche">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="on" value="ja">
+    <button type="submit" class="btn-quiet">Inhaltssuche aktivieren</button>
+  </form>
+  {%- endif %}
+</section>
+{%- else %}
+<section class="card">
+  <h2>Inhaltssuche</h2>
+  {%- match text %}
+  {%- when texts::State::Ready with { excerpt, more } %}
+  {%- if show_text %}
+  <pre class="text-excerpt">{{ excerpt }}</pre>
+  {%- if *more %}
+  <p class="hint">Gekürzt. Gespeichert ist der ganze Text.</p>
+  {%- endif %}
+  {%- else %}
+  <p class="hint">An: Der Text ist gespeichert und durchsuchbar.</p>
+  {%- endif %}
+  {%- when texts::State::Pending %}
+  <p class="hint">An: Der Text wird gerade gelesen. Seite später neu laden.</p>
+  {%- when texts::State::Failed %}
+  <p class="hint">An, aber aus dieser Datei ließ sich kein Text lesen (z. B. eingescanntes oder geschütztes PDF, kaputtes JSON, beschädigte Outlook-Nachricht).</p>
+  {%- else %}
+  {%- endmatch %}
+  {%- if can_write %}
+  <form method="post" action="/eintrag/{{ e.id }}/inhaltssuche">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="on" value="nein">
+    <button type="submit" class="btn-quiet">Inhaltssuche deaktivieren (Text löschen)</button>
+  </form>
+  {%- endif %}
+</section>
+{%- endmatch %}
+
+{% include "tags_card.html" %}
+
+{%- if !related.children.is_empty() %}
+<section class="card">
+  <h2>Anhänge</h2>
+  <ul class="plain-list">
+    {%- for (cid, ctitle) in related.children %}
+    <li><a href="/eintrag/{{ cid }}">{{ ctitle }}</a></li>
+    {%- endfor %}
+  </ul>
+  <p class="hint">Jeder Anhang ist ein eigener Eintrag im selben Bereich und Ordner.</p>
+</section>
+{%- endif %}
+
+<section class="card">
+  <h2>Einordnung</h2>
+  <p>
+    {%- if place.placed %}Liegt in: <a href="/bereiche/{{ e.space_id }}">{{ e.space_name }}</a>
+      {%- for (fid, label) in place.path %} › <a href="/ordner/{{ fid }}">{{ label }}</a>{% endfor %}
+    {%- else %}<span class="badge">noch nicht eingeordnet</span>{% endif %}
+    {%- if place.secret %} · <span class="badge">top secret</span>{% endif %}
+  </p>
+  {%- if can_write && !place.secret %}
+  <form method="post" action="/eintrag/{{ e.id }}/regeln" class="inline-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn-quiet">Regeln erneut anwenden</button>
+    <span class="hint">liest die Datei einmal, wenn eine Regel den Inhalt braucht; nichts wird gespeichert außer dem Ergebnis</span>
+  </form>
+  {%- if place.paused %}
+  <p class="hint">Diese Datei war top secret. Sie wird nicht automatisch gelesen oder sortiert, bis du „Regeln erneut anwenden“ drückst.</p>
+  {%- else if !place.by_rules %}
+  <p class="hint">Regeln setzen hier nur noch Tags, denn Dokumentart oder Ordner stehen schon fest.</p>
+  {%- endif %}
+  {%- endif %}
+  {%- if !can_write %}
+  {%- if !place.sender.is_empty() %}<p>Absender: {{ place.sender }}</p>{% endif %}
+  {%- if !place.note.is_empty() %}<p class="note">{{ place.note }}</p>{% endif %}
+  {%- endif %}
+  {%- if can_write %}
+  <form method="post" action="/eintrag/{{ e.id }}/einordnen" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Dokumentart
+      <select name="doc_type">
+        <option value="">Ohne Dokumentart</option>
+        {%- for t in place.types %}
+        <option value="{{ t.id }}"{% if place.is_type(t.id) %} selected{% endif %}>{{ t.name }}</option>
+        {%- endfor %}
+      </select>
+    </label>
+    <label>Datum des Dokuments
+      <input type="date" name="doc_date" value="{{ place.doc_date }}" min="0001-01-01" max="9999-12-31">
+    </label>
+    <span class="hint">Ohne Datum bleibt die Datei im Jahr ihres Ordners.</span>
+    <label>Absender <span class="hint">(optional)</span>
+      <input name="sender" value="{{ place.sender }}" maxlength="200" autocomplete="off">
+    </label>
+    <label>Beschreibung <span class="hint">(optional)</span>
+      <textarea class="prose" name="note" rows="3" maxlength="2000">{{ place.note }}</textarea>
+    </label>
+    <label class="check"><input type="checkbox" name="secret" value="ja"{% if place.secret %} checked{% endif %}> Manuelle Eingabe / top secret: Inhalt nicht maschinell lesen</label>
+    <button type="submit" class="btn">Speichern</button>
+  </form>
+  {%- if place.folders.len() > 1 %}
+  <form method="post" action="/eintrag/{{ e.id }}/ordner" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Ordner
+      <select name="folder">
+        {%- for (value, label) in place.folders %}
+        <option value="{{ value }}"{% if *value == place.folder_value %} selected{% endif %}>{{ label }}</option>
+        {%- endfor %}
+      </select>
+    </label>
+    <button type="submit" class="btn-quiet">In Ordner legen</button>
+  </form>
+  {%- endif %}
+  {%- endif %}
+</section>
+
+{%- if can_write %}
+<section class="card">
+  <h2>Bearbeiten</h2>
+  <div class="stack">
+    <form method="post" action="/eintrag/{{ e.id }}/titel" class="stack narrow-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Titel
+        <input name="title" value="{{ e.title }}" maxlength="200" required>
+      </label>
+      <button type="submit" class="btn-quiet">Titel speichern</button>
+    </form>
+    {%- if !targets.is_empty() %}
+    <form method="post" action="/eintrag/{{ e.id }}/bereich" class="stack narrow-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Verschieben nach
+        <select name="space">
+          {%- for t in targets %}
+          <option value="{{ t.id }}">{{ t.name }}</option>
+          {%- endfor %}
+        </select>
+      </label>
+      <span class="hint">Die Regeln des neuen Bereichs laufen dabei nicht. Bei Bedarf danach „Regeln erneut anwenden“ drücken.</span>
+      <button type="submit" class="btn-quiet">Verschieben</button>
+    </form>
+    {%- endif %}
+    <form method="post" action="/eintrag/{{ e.id }}/loeschen" class="stack narrow-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check"><input type="checkbox" name="confirm" value="ja" required> Ja, diesen Eintrag löschen</label>
+      <button type="submit" class="btn-danger">Löschen</button>
+    </form>
+  </div>
+</section>
+{%- endif %}
+</div>
+</div>
+{% endblock %}

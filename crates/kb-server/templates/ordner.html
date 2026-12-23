@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ folder.label }}{% endblock %}
+{% block content %}
+<nav class="crumbs" aria-label="Pfad">
+  <a href="/bereiche/{{ space.id }}">{{ space_name }}</a>
+  {%- for c in crumbs %} › <a href="/ordner/{{ c.id }}">{{ c.label }}</a>{% endfor %}
+</nav>
+<h1>{{ folder.label }}</h1>
+<p class="lead">{% if folder.is_free() %}Ordner{% else %}Fester Ordner (Grundstruktur){% endif %} in {{ space_name }}</p>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if let Some(m) = error %}
+<p class="alert" role="alert">{{ m }}</p>
+{%- endif %}
+
+<section class="card">
+  <h2>Inhalt</h2>
+  {%- include "folder_list.html" %}
+</section>
+
+{%- if can_write %}
+<section class="card">
+  <h2>Bearbeiten</h2>
+  <div class="stack">
+    {%- if list.holds_free %}
+    <form method="post" action="/ordner/{{ folder.id }}/neu" class="stack narrow-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Neuer Unterordner
+        <input name="name" maxlength="64" required>
+      </label>
+      <button type="submit" class="btn-quiet">Anlegen</button>
+    </form>
+    {%- else %}
+    <p class="hint">Auf dieser Ebene gibt es nur die feste Struktur. Freie Ordner gehen eine Ebene tiefer.</p>
+    {%- endif %}
+    {%- if folder.is_free() %}
+    <form method="post" action="/ordner/{{ folder.id }}/name" class="stack narrow-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Name
+        <input name="name" value="{{ folder.label }}" maxlength="64" required>
+      </label>
+      <button type="submit" class="btn-quiet">Umbenennen</button>
+    </form>
+    {%- endif %}
+    {%- if list.folders.is_empty() && list.entries.is_empty() %}
+    <form method="post" action="/ordner/{{ folder.id }}/loeschen" class="stack narrow-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="btn-danger">Leeren Ordner löschen</button>
+    </form>
+    {%- endif %}
+  </div>
+</section>
+{%- endif %}
+{% endblock %}

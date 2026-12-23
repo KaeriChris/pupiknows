@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Einstellungen{% endblock %}
+{% block content %}
+{% include "admin_tabs.html" %}
+
+<section class="card">
+  <h2>Logo</h2>
+  <div class="logo-row">
+    {%- if let Some(lv) = v.logo_version %}
+    <img class="logo-preview" src="/logo?v={{ lv }}" alt="Aktuelles Logo">
+    {%- else %}
+    <span class="brand-mark big" aria-hidden="true"></span><span class="hint">Standard-Logo</span>
+    {%- endif %}
+  </div>
+  <p class="hint">PNG, JPG oder WebP bis 10 MB. Das Bild wird neu gespeichert (höchstens 512 × 512 Pixel, ohne Metadaten) und erscheint in der Kopfzeile, auf der Anmeldeseite und im Browser-Tab.</p>
+  <form method="post" action="/admin/logo" enctype="multipart/form-data" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Neues Logo
+      <input type="file" name="file" accept="image/png,image/jpeg,image/webp" required>
+    </label>
+    <button type="submit" class="btn">Logo hochladen</button>
+  </form>
+  {%- if v.logo_version.is_some() %}
+  <form method="post" action="/admin/logo-entfernen">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn-quiet">Standard-Logo verwenden</button>
+  </form>
+  {%- endif %}
+</section>
+
+<section class="card">
+  <h2>Name, Netze und Hostnamen</h2>
+  <form method="post" action="/admin/einstellungen" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {%- if v.subtitle_locked %}
+    <p class="hint">Untertitel fest über <code>KB_SUBTITLE</code>: <strong>{{ v.subtitle }}</strong></p>
+    {%- else %}
+    <label>Untertitel (optional)
+      <input name="subtitle" value="{{ v.subtitle }}" maxlength="80">
+    </label>
+    {%- endif %}
+    <dl class="facts">
+      <dt>Feste Netze</dt><dd>{{ v.base_networks }}</dd>
+      <dt>Feste Hostnamen</dt><dd>{{ v.base_hosts }}</dd>
+    </dl>
+    <label>Zusätzliche Netze (eins pro Zeile)
+      <textarea name="networks" rows="3" spellcheck="false" autocapitalize="none" maxlength="4096" placeholder="100.64.0.0/10">{{ v.extra_networks }}</textarea>
+      <span class="hint">IPv4 mindestens /8, IPv6 mindestens /32. Wirkt sofort.</span>
+    </label>
+    <label>Zusätzliche Hostnamen (einer pro Zeile)
+      <textarea name="hosts" rows="3" spellcheck="false" autocapitalize="none" maxlength="4096" placeholder="kb.home.arpa">{{ v.extra_hosts }}</textarea>
+      <span class="hint">Wirkt sofort; ins selbst signierte Zertifikat kommen neue Namen beim nächsten Neustart.</span>
+    </label>
+    <button type="submit" class="btn">Speichern</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Schlüssel</h2>
+  <p class="hint">{% if v.passphrase_mode %}Tresor-Modus: Nach jedem Neustart unter /entsperren die Passphrase eingeben.{% else %}Schlüsseldatei-Modus: Der Schlüssel liegt als Docker-Secret vor. Getrennt von den Daten sichern.{% endif %}</p>
+</section>
+{% endblock %}

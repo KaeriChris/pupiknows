@@ -1,0 +1,383 @@
+//! Anmeldung, Abmeldung und die Schutzschichten davor (ASVS 6, 7, 3.5).
+
+use std::sync::Arc;
+
+use axum::{
+    Extension, Form,
+    extract::{Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Redirect, Response},
+};
+use serde::Deserialize;
+use zeroize::Zeroizing;
+
+use crate::{
+    app::{AppState, ClientIp},
+    pages::{self, Layout},
+    password::{self, Verified},
+    session::{self, Current},
+    store::Phase,
+    throttle, users,
+};
+
+/// Pfade ohne Anmeldung, in jedem Zustand.
+fn always_public(path: &str) -> bool {
+    path == "/healthz" || path.starts_with("/static/")
+}
+
+/// Prüft bei ändernden Anfragen, dass sie von der eigenen Seite kommen
+/// (Fetch Metadata, sonst `Origin`, OWASP CSRF Prevention).
+/// Ergänzt das Synchronizer-Token, ersetzt es nicht.
+pub async fn same_origin_guard(req: Request, next: Next) -> Response {
+    if is_safe(req.method()) || same_origin(req.headers()) {
+        return next.run(req).await;
+    }
+    tracing::warn!(path = ?req.uri().path(), "Fremde ändernde Anfrage abgelehnt");
+    (StatusCode::FORBIDDEN, "Anfrage abgelehnt").into_response()
+}
+
+fn is_safe(m: &Method) -> bool {
+    matches!(*m, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+fn same_origin(h: &HeaderMap) -> bool {
+    if let Some(site) = h.get("sec-fetch-site") {
+        return site.as_bytes() == b"same-origin";
+    }
+    // Ältere Browser ohne Fetch Metadata: Origin muss zum Host passen.
+    let (Some(origin), Some(host)) = (
+        h.get(header::ORIGIN).and_then(|v| v.to_str().ok()),
+        h.get(header::HOST).and_then(|v| v.to_str().ok()),
+    ) else {
+        return false;
+    };
+    origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+        .is_some_and(|o| o.eq_ignore_ascii_case(host))
+}
+
+/// Höchstdauer der Sitzungsprüfung in [`gate`].
+const SESSION_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Leitet je nach Zustand um und verlangt im Betrieb eine gültige Sitzung.
+/// Legt bei Erfolg `Current` in die Anfrage.
+pub async fn gate(State(state): State<Arc<AppState>>, mut req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    if always_public(path) {
+        return next.run(req).await;
+    }
+    let get = req.method() == Method::GET;
+    match state.store.phase() {
+        Phase::Locked => {
+            if path == "/entsperren" {
+                return next.run(req).await;
+            }
+            return redirect_or(get, "/entsperren", StatusCode::SERVICE_UNAVAILABLE);
+        }
+        Phase::Setup => {
+            if path == "/einrichtung" {
+                return next.run(req).await;
+            }
+            return redirect_or(get, "/einrichtung", StatusCode::SERVICE_UNAVAILABLE);
+        }
+        Phase::Ready => {}
+    }
+    if matches!(path, "/anmelden" | "/einrichtung" | "/entsperren" | "/logo") {
+        return next.run(req).await;
+    }
+    let Some(db) = state.store.db() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let Some(cookie) = session::read_cookie(req.headers()) else {
+        return redirect_or(get, "/anmelden", StatusCode::UNAUTHORIZED);
+    };
+    let life = state.config.session;
+    // Eigenes Zeitlimit: die Prüfung liegt außerhalb des Anfrage-Zeitlimits der Routen.
+    let lookup = tokio::time::timeout(
+        SESSION_LOOKUP_TIMEOUT,
+        db.call(move |c| session::lookup(c, &cookie, life)),
+    )
+    .await;
+    let Ok(lookup) = lookup else {
+        tracing::error!("Sitzung: Prüfung dauerte zu lange");
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    match lookup {
+        Ok(Some(current)) => {
+            // Verwaltung nur für Admins; Prüfung zentral, nicht nur im Menü (ASVS 8.2).
+            let admin_path = path == "/admin" || path.starts_with("/admin/");
+            if admin_path && !current.user.is_admin {
+                tracing::warn!(user = %current.user.username, path = ?path, "Verwaltung ohne Admin-Rechte abgelehnt");
+                return pages::forbidden(&state, &current);
+            }
+            req.extensions_mut().insert(current);
+            next.run(req).await
+        }
+        Ok(None) => {
+            let mut res = redirect_or(get, "/anmelden", StatusCode::UNAUTHORIZED);
+            if let Some(v) = session::clear_cookie(session::COOKIE) {
+                res.headers_mut().append(header::SET_COOKIE, v);
+            }
+            res
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "Sitzung konnte nicht geprüft werden");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Lässt nur Admins durch; ohne Sitzung oder Rechte: 403.
+pub async fn require_admin(req: Request, next: Next) -> Response {
+    let ok = req
+        .extensions()
+        .get::<Current>()
+        .is_some_and(|c| c.user.is_admin);
+    if ok {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "Kein Zugriff").into_response()
+    }
+}
+
+fn redirect_or(get: bool, to: &str, status: StatusCode) -> Response {
+    if get {
+        Redirect::to(to).into_response()
+    } else {
+        status.into_response()
+    }
+}
+
+/// Formular der Anmeldung.
+#[derive(Deserialize)]
+pub struct LoginForm {
+    username: String,
+    password: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for LoginForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginForm")
+            .field("username", &self.username)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Anmeldeseite.
+pub async fn login_page(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if state.store.phase() != Phase::Ready {
+        return Redirect::to("/").into_response();
+    }
+    if let (Some(db), Some(cookie)) = (state.store.db(), session::read_cookie(&headers)) {
+        let life = state.config.session;
+        if let Ok(Some(_)) = db.call(move |c| session::lookup(c, &cookie, life)).await {
+            return Redirect::to("/").into_response();
+        }
+    }
+    pages::login(Layout::bare(&state), "", None, StatusCode::OK)
+}
+
+const LOGIN_FAILED: &str = "Benutzername oder Passwort ist falsch.";
+
+/// Anmeldung prüfen.
+pub async fn login_submit(
+    State(state): State<Arc<AppState>>,
+    Extension(ClientIp(ip)): Extension<ClientIp>,
+    headers: HeaderMap,
+    Form(form): Form<LoginForm>,
+) -> Response {
+    let Some(db) = state.store.db() else {
+        return Redirect::to("/").into_response();
+    };
+    let layout = Layout::bare(&state);
+    let raw_name: String = form.username.chars().take(64).collect();
+    let name = users::normalize_username(&raw_name);
+    let ip_key = format!("ip:{ip}");
+    let user_key = format!("user:{}", name.as_deref().unwrap_or(raw_name.trim()));
+    let keys = [ip_key.as_str(), user_key.as_str()];
+
+    if let Err(wait) = state.throttle.begin(&keys) {
+        tracing::warn!(client = %ip, "Anmeldung gebremst");
+        let msg = format!(
+            "Zu viele Fehlversuche. Bitte in {} erneut versuchen.",
+            throttle::human(wait)
+        );
+        return pages::login(layout, &raw_name, Some(&msg), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    let lookup_name = name.clone();
+    let found = match lookup_name {
+        Some(n) => db.call(move |c| users::for_login(c, &n)).await,
+        None => Ok(None),
+    };
+    let found = match found {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::error!(error = %e, "Anmeldung: DB-Fehler");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let (user, stored) = match found {
+        Some((u, h)) => (Some(u), Some(h)),
+        None => (None, None),
+    };
+    let verdict = password::verify(form.password.clone(), stored).await;
+    let ip_text = ip.to_string();
+
+    let (user, needs_rehash) = match (user, verdict) {
+        (Some(u), Verified::Ok { needs_rehash }) => (u, needs_rehash),
+        (user, _) => {
+            if let Some(u) = user {
+                // Nicht abwarten: sonst verriete die Antwortzeit, dass es das Konto gibt.
+                let ip_text = ip_text.clone();
+                let db = db.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = db
+                        .call(move |c| users::record_attempt(c, u.id, &ip_text, false))
+                        .await
+                    {
+                        tracing::error!(error = %e, "Fehlversuch nicht protokolliert");
+                    }
+                });
+            }
+            tracing::warn!(client = %ip, user = ?user_key, "Anmeldung fehlgeschlagen");
+            return pages::login(
+                layout,
+                &raw_name,
+                Some(LOGIN_FAILED),
+                StatusCode::UNAUTHORIZED,
+            );
+        }
+    };
+    state
+        .throttle
+        .succeeded(&[user_key.as_str()], &[ip_key.as_str()]);
+
+    if needs_rehash {
+        match password::hash(form.password.clone()).await {
+            Ok(h) => {
+                let id = user.id;
+                if let Err(e) = db
+                    .call(move |c| users::set_password_hash(c, id, &h, false))
+                    .await
+                {
+                    tracing::error!(error = %e, "Hash-Erneuerung fehlgeschlagen");
+                }
+            }
+            Err(e) => tracing::error!(error = %e, "Hash-Erneuerung fehlgeschlagen"),
+        }
+    }
+
+    let old_cookie = session::read_cookie(&headers);
+    let ua = session::clean_user_agent(&headers);
+    let uid = user.id;
+    let created = db
+        .call(move |c| {
+            // Alte Sitzung dieses Browsers verwerfen (Session Fixation, ASVS 7.2.4).
+            if let Some(raw) = old_cookie.as_deref().and_then(crate::token::unhex32) {
+                session::delete(c, &crate::token::sha256(&raw))?;
+            }
+            users::record_attempt(c, uid, &ip_text, true)?;
+            session::create(c, uid, &ip_text, &ua)
+        })
+        .await;
+    match created {
+        Ok(tok) => {
+            tracing::info!(client = %ip, user = %user.username, "Anmeldung erfolgreich");
+            with_session_cookie(Redirect::to("/").into_response(), &tok, &state)
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "Sitzung konnte nicht angelegt werden");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Setzt das Sitzungs-Cookie auf eine Antwort.
+pub fn with_session_cookie(mut res: Response, token: &str, state: &AppState) -> Response {
+    if let Some(v) = session::set_cookie(session::COOKIE, token, state.config.session.absolute) {
+        res.headers_mut().append(header::SET_COOKIE, v);
+    }
+    res
+}
+
+/// Formular mit nur dem CSRF-Token.
+#[derive(Debug, Deserialize)]
+pub struct CsrfForm {
+    csrf: String,
+}
+
+impl CsrfForm {
+    /// Passt das Token zur Sitzung?
+    pub fn matches(&self, current: &Current) -> bool {
+        current.csrf_ok(&self.csrf)
+    }
+}
+
+/// Abmelden: Sitzung serverseitig löschen (ASVS 7.4.1).
+pub async fn logout(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    if !current.csrf_ok(&form.csrf) {
+        return pages::csrf_failed(&state);
+    }
+    if let Some(db) = state.store.db() {
+        let h = current.token_hash;
+        if let Err(e) = db.call(move |c| session::delete(c, &h)).await {
+            tracing::error!(error = %e, "Abmelden fehlgeschlagen");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
+    tracing::info!(user = %current.user.username, "Abgemeldet");
+    let mut res = Redirect::to("/anmelden").into_response();
+    if let Some(v) = session::clear_cookie(session::COOKIE) {
+        res.headers_mut().append(header::SET_COOKIE, v);
+    }
+    res.headers_mut().insert(
+        header::HeaderName::from_static("clear-site-data"),
+        HeaderValue::from_static("\"cache\""),
+    );
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut m = HeaderMap::new();
+        for (k, v) in pairs {
+            m.insert(*k, HeaderValue::from_static(v));
+        }
+        m
+    }
+
+    #[test]
+    fn origin_rules() {
+        assert!(same_origin(&h(&[("sec-fetch-site", "same-origin")])));
+        assert!(!same_origin(&h(&[("sec-fetch-site", "cross-site")])));
+        assert!(!same_origin(&h(&[("sec-fetch-site", "same-site")])));
+        assert!(!same_origin(&h(&[
+            ("sec-fetch-site", "cross-site"),
+            ("origin", "https://kb.local"),
+            ("host", "kb.local")
+        ])));
+        assert!(same_origin(&h(&[
+            ("origin", "https://kb.local:8080"),
+            ("host", "kb.local:8080")
+        ])));
+        assert!(!same_origin(&h(&[
+            ("origin", "https://evil.example"),
+            ("host", "kb.local")
+        ])));
+        assert!(!same_origin(&h(&[
+            ("origin", "null"),
+            ("host", "kb.local")
+        ])));
+        assert!(!same_origin(&h(&[("host", "kb.local")])));
+    }
+}

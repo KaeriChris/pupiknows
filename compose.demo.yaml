@@ -1,0 +1,50 @@
+# Knowledgebase – Mini-Demo. NUR ZUM AUSPROBIEREN, nie mit echten Daten:
+# die Demo-Konten haben bekannte Passwörter.
+#
+# Start:   docker compose -f compose.demo.yaml up --build
+# Öffnen:  https://localhost:8443  (selbst signiertes Zertifikat: Warnung bestätigen)
+# Konten:  anna / demo-anna-2026 (Admin)   ben / demo-ben-2026
+# Ende:    Strg+C, alles löschen mit: docker compose -f compose.demo.yaml down -v
+#
+# Der Port hängt nur an 127.0.0.1, ist also nur auf diesem Rechner erreichbar.
+# Schlüssel und Beispieldaten entstehen beim ersten Start im Volume.
+
+name: knowledgebase-demo
+
+services:
+  demo:
+    build:
+      context: .
+      args:
+        FEATURES: demo
+    image: knowledgebase:demo
+    command: ["demo"]
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1g
+    ports:
+      - "127.0.0.1:8443:8080"
+    environment:
+      KB_MASTER_KEY_FILE: /data/demo-key
+      # Aufrufe über localhost kommen per docker-proxy vom Gateway; nur für die
+      # Demo auf 127.0.0.1 erlaubt.
+      KB_TRUST_GATEWAY: "true"
+    volumes:
+      - demo-data:/data
+    networks:
+      - demo-net
+
+networks:
+  demo-net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+
+volumes:
+  demo-data:

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Arbeitsbereich{% endblock %}
+{% block content %}
+<h1>Arbeitsbereich</h1>
+<p class="lead">Notizen; Bücher und Projekt-Boards folgen.</p>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if can_create %}
+<p class="button-row"><a class="btn" href="/notiz/neu">Neue Notiz</a></p>
+{%- endif %}
+<section class="card">
+{%- if notes.is_empty() %}
+<div class="empty" role="status">Noch keine Notizen.</div>
+{%- else %}
+<table class="table">
+  <thead><tr><th>Notiz</th><th>Bereich</th><th>Geändert</th></tr></thead>
+  <tbody>
+  {%- for n in notes %}
+    <tr><td class="wrap"><a href="/notiz/{{ n.id }}">{{ n.title }}</a></td><td>{{ n.space }}</td><td>{{ n.when }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+</section>
+{% endblock %}

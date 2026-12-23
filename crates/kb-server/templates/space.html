@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}{{ space.name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/bereiche">Bereiche</a></p>
+<h1>{{ space.name }}</h1>
+<p class="lead">
+  {%- if space.is_private() %}Privater Bereich. Nur du hast Zugriff, Mitglieder gibt es hier nicht.
+  {%- else %}Geteilter Bereich · deine Rolle: {{ space.role.label() }}{% endif %}
+</p>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if let Some(e) = error %}
+<p class="alert" role="alert">{{ e }}</p>
+{%- endif %}
+
+<section class="card">
+  <h2>Ablage</h2>
+  {%- include "folder_list.html" %}
+  {%- if can_write() && list.holds_free %}
+  <form method="post" action="/bereiche/{{ space.id }}/ordner" class="inline-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Neuer Ordner <input name="name" maxlength="64" required></label>
+    <button type="submit" class="btn-quiet">Anlegen</button>
+  </form>
+  {%- endif %}
+  {%- if space.role == Role::Manage %}
+  <p class="button-row"><a class="btn-quiet" href="/bereiche/{{ space.id }}/regeln">Regeln zum Sortieren und Taggen</a></p>
+  {%- endif %}
+</section>
+
+{%- if !space.is_private() %}
+<section class="card">
+  <h2>Mitglieder</h2>
+  <table class="table">
+    <thead><tr><th>Konto</th><th>Rolle</th>{% if can_manage() %}<th><span class="sr-only">Aktion</span></th>{% endif %}</tr></thead>
+    <tbody>
+    {%- for m in members %}
+      <tr>
+        <td><strong>{{ m.display_name }}</strong> <span class="hint">{{ m.username }}{% if m.user_id == me %} · du{% endif %}</span></td>
+        <td>{{ m.role.label() }}</td>
+        {%- if can_manage() %}
+        <td>
+          <details class="menu">
+            <summary class="btn-quiet">Bearbeiten</summary>
+            <div class="menu-body">
+              <form method="post" action="/bereiche/{{ space.id }}/mitglieder/{{ m.user_id }}" class="stack">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <label>Rolle
+                  <select name="role">
+                    {%- for r in roles %}
+                    <option value="{{ r.as_str() }}"{% if *r == m.role %} selected{% endif %}>{{ r.label() }}</option>
+                    {%- endfor %}
+                  </select>
+                </label>
+                <button name="action" value="rolle" class="btn-quiet">Rolle speichern</button>
+                <button name="action" value="entfernen" class="btn-quiet">Aus dem Bereich entfernen</button>
+              </form>
+            </div>
+          </details>
+        </td>
+        {%- endif %}
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  <p class="hint">Lesen: Inhalte ansehen. Schreiben: Inhalte anlegen und ändern. Verwalten: zusätzlich Mitglieder, Name und Löschen. Es bleibt immer mindestens eine Person mit „Verwalten“.</p>
+
+  {%- if can_manage() %}
+  <h3>Mitglied hinzufügen</h3>
+  <form method="post" action="/bereiche/{{ space.id }}/mitglieder" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Anmeldename
+      <input name="username" maxlength="32" autocomplete="off" required>
+    </label>
+    <label>Rolle
+      <select name="role">
+        {%- for r in roles %}
+        <option value="{{ r.as_str() }}"{% if r.as_str() == "read" %} selected{% endif %}>{{ r.label() }}</option>
+        {%- endfor %}
+      </select>
+    </label>
+    <button type="submit" class="btn">Hinzufügen</button>
+  </form>
+  {%- endif %}
+</section>
+
+{%- if can_manage() %}
+<section class="card">
+  <h2>Einstellungen</h2>
+  <form method="post" action="/bereiche/{{ space.id }}/name" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name
+      <input name="name" value="{{ space.name }}" maxlength="64" required>
+    </label>
+    <button type="submit" class="btn-quiet">Namen speichern</button>
+  </form>
+  <form method="post" action="/bereiche/{{ space.id }}/loeschen" class="stack narrow-form danger-zone">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="confirm" value="yes" required> Wirklich löschen (alle Mitgliedschaften gehen verloren)</label>
+    <button type="submit" class="btn-danger">Bereich löschen</button>
+  </form>
+</section>
+{%- endif %}
+
+<section class="card">
+  <h2>Bereich verlassen</h2>
+  <form method="post" action="/bereiche/{{ space.id }}/verlassen" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <span class="hint">Danach siehst du den Bereich nicht mehr, bis dich jemand wieder einlädt.</span>
+    <button type="submit" class="btn-quiet">Verlassen</button>
+  </form>
+</section>
+{%- endif %}
+{% endblock %}

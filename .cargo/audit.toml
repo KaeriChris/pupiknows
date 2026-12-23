@@ -1,0 +1,7 @@
+# Ausnahmen für cargo-audit, gleiche Liste und Begründung wie in deny.toml.
+[advisories]
+ignore = [
+    # ttf-parser ungepflegt (keine Lücke); von lopdf nur zum Schreiben von PDFs
+    # genutzt, wir lesen nur, und nur im isolierten kb-extract. 21.12.2026.
+    "RUSTSEC-2026-0192",
+]

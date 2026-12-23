@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Verlauf: {{ title }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a> › <a href="/notiz/{{ id }}">Notiz</a></p>
+<h1 class="entry-title">Verlauf: {{ title }}</h1>
+<p class="lead">Jedes Speichern legt eine Version an. Die neuesten {{ max }} bleiben erhalten. Wer die Notiz lesen darf, sieht auch ihren Verlauf. Einzelne alte Versionen lassen sich auf ihrer Seite endgültig löschen; ihre Nummer fehlt dann.</p>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+<section class="card">
+<table class="table">
+  <thead><tr><th>Version</th><th>Gespeichert</th><th>Von</th><th>Titel</th></tr></thead>
+  <tbody>
+  {%- for v in versions %}
+    <tr>
+      <td><a href="/notiz/{{ id }}/version/{{ v.number }}">Version {{ v.number }}</a>{% if v.number == current %} <span class="badge">aktuell</span>{% endif %}{% if let Some(r) = v.restored_from %}<br><span class="hint">zurückgesetzt auf Version {{ r }}</span>{% endif %}</td>
+      <td>{{ v.when }}</td>
+      <td>{{ v.author }}</td>
+      <td class="wrap">{{ v.title }}</td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+</section>
+{% endblock %}

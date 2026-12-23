@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a></p>
+<h1 class="entry-title">{{ title }}</h1>
+<p class="lead"><a href="/bereiche/{{ space_id }}">{{ space_name }}</a> · angelegt {{ created }}{% if let Some(u) = updated %} · geändert {{ u }}{% endif %} · <a href="/notiz/{{ id }}/verlauf">Verlauf (Version {{ version }})</a></p>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if let Some(m) = error %}
+<p class="alert" role="alert">{{ m }}</p>
+{%- endif %}
+<section class="card">
+  {#- Nur Bausteine aus der Erlaubnisliste (markdown.rs); htmx bleibt hier aus. -#}
+  <div class="note-body" hx-disable>{{ html|safe }}</div>
+</section>
+{% include "tags_card.html" %}
+{%- if can_write %}
+<section class="card">
+  <h2>Bearbeiten</h2>
+  <div class="stack">
+    <p><a class="btn" href="/notiz/{{ id }}/bearbeiten">Notiz bearbeiten</a></p>
+    <form method="post" action="/notiz/{{ id }}/loeschen" class="stack narrow-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check"><input type="checkbox" name="confirm" value="ja" required> Ja, diese Notiz löschen</label>
+      <button type="submit" class="btn-danger">Löschen</button>
+    </form>
+  </div>
+</section>
+{%- endif %}
+{% endblock %}

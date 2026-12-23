@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  {#- htmx-Schutzschalter laut htmx-Doku, Abschnitt Security -#}
+  <meta name="htmx-config" content='{"selfRequestsOnly":true,"allowEval":false,"allowScriptTags":false,"historyCacheSize":0,"includeIndicatorStyles":false,"withCredentials":false}'>
+  <title>{% block title %}{% endblock %} · {{ layout.app_name }}</title>
+  <link rel="stylesheet" href="{{ layout.static_base }}/app.css">
+  {%- if let Some(v) = layout.logo %}
+  <link rel="icon" type="image/png" href="/logo?v={{ v }}">
+  {%- endif %}
+  <script src="{{ layout.static_base }}/app.js"></script>
+  <script src="{{ layout.static_base }}/htmx.min.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#inhalt">Zum Inhalt springen</a>
+  <header class="topbar">
+    <a class="brand" href="/">
+      {%- if let Some(v) = layout.logo %}
+      <img class="brand-logo" src="/logo?v={{ v }}" alt="">
+      {%- else %}
+      <span class="brand-mark" aria-hidden="true"></span>
+      {%- endif %}
+      <span class="brand-name">{{ layout.app_name }}</span>
+      {%- if let Some(sub) = layout.subtitle %}
+      <span class="brand-sub">{{ sub }}</span>
+      {%- endif %}
+    </a>
+    {%- if !layout.nav.is_empty() %}
+    <nav class="nav" aria-label="Hauptnavigation">
+      {%- for item in layout.nav %}
+      <a href="{{ item.href }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>
+      {%- endfor %}
+    </nav>
+    {%- endif %}
+    <div class="topbar-end">
+      {%- if let Some(u) = layout.user %}
+      <details class="account">
+        <summary>
+          {%- if let Some(av) = u.avatar %}<img class="avatar sm" src="/bild/profil/{{ u.id }}?v={{ av }}" alt="">
+          {%- else %}<span class="avatar sm placeholder" aria-hidden="true">{{ u.initial() }}</span>{% endif %}
+          <span class="sr-only">Menü für</span>
+          <span class="account-name">{{ u.name }}</span>
+        </summary>
+        <div class="account-body">
+          <a href="/konto">Konto</a>
+          {%- if u.is_admin %}
+          <a href="/admin">Verwaltung</a>
+          {%- endif %}
+          <button type="button" id="theme-toggle">Darstellung</button>
+          <form method="post" action="/abmelden">
+            <input type="hidden" name="csrf" value="{{ u.csrf }}">
+            <button type="submit">Abmelden</button>
+          </form>
+        </div>
+      </details>
+      {%- else %}
+      <button type="button" class="theme-toggle" id="theme-toggle">Darstellung</button>
+      {%- endif %}
+    </div>
+  </header>
+  <main id="inhalt">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="footer">{{ layout.app_name }} {{ layout.version }}</footer>
+</body>
+</html>

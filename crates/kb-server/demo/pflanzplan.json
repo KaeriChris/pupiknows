@@ -1,0 +1,10 @@
+{
+  "beet": "Süd",
+  "jahr": 2025,
+  "pflanzen": [
+    {"name": "Tomate", "anzahl": 6, "abstand_cm": 60},
+    {"name": "Basilikum", "anzahl": 4, "abstand_cm": 25},
+    {"name": "Zucchini", "anzahl": 2, "abstand_cm": 100}
+  ],
+  "messwert_genau": 12345678901234567890
+}

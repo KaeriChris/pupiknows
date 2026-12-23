@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Regeln · {{ space_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/bereiche/{{ space_id }}">{{ space_name }}</a></p>
+<h1>Regeln</h1>
+<p class="lead">Regeln sortieren und taggen neue Dateien in diesem Bereich. Sie laufen beim einmaligen Lesen nach dem Hochladen; der Text wird danach verworfen. Dateien mit „top secret“ werden nie gelesen und nie von Regeln berührt. Wollen mehrere Regeln verschiedene Dokumentarten setzen, fragt die App nach.</p>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{% include "regel_fragen.html" %}
+<section class="card">
+  {%- if rules.is_empty() %}
+  <div class="empty" role="status">Noch keine Regeln.</div>
+  {%- else %}
+  <table class="table">
+    <thead><tr><th>Name</th><th>Wenn</th><th>Dann</th><th>Status</th></tr></thead>
+    <tbody>
+    {%- for r in rules %}
+      <tr>
+        <td><a href="/regeln/{{ r.id }}">{{ r.name }}</a></td>
+        <td>{{ r.conditions }}</td>
+        <td>{{ r.actions }}</td>
+        <td>{% if r.enabled && r.too_slow %}<span class="badge warn">angehalten: zu langsam</span>{% else if r.enabled %}aktiv{% else %}aus{% endif %}</td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+  {%- if any_too_slow %}
+  <p class="hint">Eine angehaltene Regel hat einen regulären Ausdruck, der bei drei Dateien zu lange gebraucht hat. Vereinfache ihn und speichere die Regel, dann läuft sie wieder.</p>
+  {%- endif %}
+  <p class="button-row"><a class="btn" href="/bereiche/{{ space_id }}/regeln/neu">Neue Regel</a></p>
+</section>
+<section class="card">
+  <h2>Auf vorhandene Dateien anwenden</h2>
+  <p class="hint">Liest alle Dateien dieses Bereichs ohne „top secret“ noch einmal und wendet die aktiven Regeln an. Tags kommen hinzu, eine Dokumentart setzen Regeln nur, wo weder Dokumentart noch Ordner selbst gewählt sind. Nichts wird gespeichert außer dem Ergebnis.</p>
+  <form method="post" action="/bereiche/{{ space_id }}/regeln/anwenden">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn-quiet">Regeln jetzt anwenden</button>
+  </form>
+</section>
+{% endblock %}

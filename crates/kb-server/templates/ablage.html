@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}{% if view == View::Upload %}Ablage{% else %}Galerie{% endif %}{% endblock %}
+{% block content %}
+<h1>Ablage</h1>
+<nav class="tabs" aria-label="Ansicht">
+  <a href="/ablage"{% if view == View::Upload %} aria-current="page"{% endif %}>Hochladen</a>
+  <a href="/ablage/galerie"{% if view == View::Gallery %} aria-current="page"{% endif %}>Galerie</a>
+</nav>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if let Some(e) = error %}
+<p class="alert" role="alert">{{ e }}</p>
+{%- endif %}
+{%- if !outcomes.is_empty() %}
+<ul class="upload-list" aria-label="Ergebnis">
+  {%- for o in outcomes %}
+  <li class="{% if o.ok %}is-ok{% else %}is-error{% endif %}">{% if let Some(id) = o.entry %}<a class="name" href="/eintrag/{{ id }}">{{ o.name }}</a>{% else %}<span class="name">{{ o.name }}</span>{% endif %} <span class="msg">{{ o.message }}</span></li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+
+{% include "regel_fragen.html" %}
+
+{%- if view == View::Upload %}
+<section class="card">
+  {%- if targets.is_empty() %}
+  <p class="hint">Du hast in keinem Bereich Schreibrechte.</p>
+  {%- else %}
+  <form method="post" action="/ablage/hochladen" enctype="multipart/form-data" class="stack" data-dropzone>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="stack">
+      <legend>Speichern unter</legend>
+      <label>Ort
+        <select name="target" required>
+          {%- for g in targets %}
+          <optgroup label="{{ g.name }}">
+            <option value="{{ g.value }}"{% if g.value == prefill.target %} selected{% endif %}>{{ g.name }} › automatisch einsortieren</option>
+            {%- for (value, label) in g.folders %}
+            <option value="{{ value }}"{% if *value == prefill.target %} selected{% endif %}>{{ g.name }} › {{ label }}</option>
+            {%- endfor %}
+          </optgroup>
+          {%- endfor %}
+        </select>
+      </label>
+      <div class="field-row">
+        <label>Dokumentart
+          <select name="doc_type">
+            <option value="">Automatisch (durch Regeln)</option>
+            {%- for t in types %}
+            <option value="{{ t.id }}"{% if prefill.is_type(t.id) %} selected{% endif %}>{{ t.name }}</option>
+            {%- endfor %}
+          </select>
+        </label>
+        <label>Datum des Dokuments
+          <input type="date" name="doc_date" value="{{ prefill.doc_date }}" min="0001-01-01" max="9999-12-31">
+        </label>
+      </div>
+      <div class="with-info"><span class="hint">Automatisch: Regeln wählen die Dokumentart und damit den Ordner. Wählst du selbst, bleibt der Ort so.</span>
+        <details class="info"><summary aria-label="Mehr zum Einsortieren">?</summary>
+          <span>Trifft keine Regel zu, bleibt die Datei ohne Dokumentart. Wählst du selbst einen Ordner oder eine Dokumentart, setzen Regeln nur noch Tags. Ein freier Ordner gibt Dokumentart und Jahr vor. Ohne Datum zählt das Jahr der Ablage.</span>
+        </details>
+      </div>
+      <label>Tags <span class="hint">(optional, durch Kommas getrennt)</span>
+        <input name="tags" value="{{ prefill.tags }}" list="tag-vorschlaege" maxlength="1600" autocomplete="off" placeholder="z. B. Strom, Vertrag">
+      </label>
+      <datalist id="tag-vorschlaege">
+        {%- for s in suggestions %}
+        <option value="{{ s }}">
+        {%- endfor %}
+      </datalist>
+      <details class="more"{% if !prefill.sender.is_empty() || !prefill.note.is_empty() %} open{% endif %}><summary>Absender und Beschreibung</summary>
+        <div class="stack">
+          <label>Absender <span class="hint">(optional)</span>
+            <input name="sender" value="{{ prefill.sender }}" maxlength="200" autocomplete="off">
+          </label>
+          <label>Beschreibung <span class="hint">(optional)</span>
+            <textarea class="prose" name="note" rows="3" maxlength="2000">{{ prefill.note }}</textarea>
+          </label>
+        </div>
+      </details>
+      <div class="read-hint"><p>Standard: Der Inhalt wird nach dem Hochladen einmal gelesen, damit die Regeln des Bereichs Tags und Dokumentart setzen und bei Mails der Absender eingetragen wird. Danach wird er verworfen, nicht gespeichert. Widersprechen sich Regeln, fragt diese Seite nach.</p>
+        <details class="info"><summary aria-label="Mehr zum Lesen beim Hochladen">?</summary>
+          <span>So sortiert sich die Ablage fast von selbst. Gelesen wird nur, wenn es etwas zu tun gibt (eine Regel braucht den Inhalt, oder bei einer Mail fehlt der Absender). Soll eine Datei gar nicht gelesen werden, setze unten den Haken „top secret“: Dann wird sie nur abgelegt, Regeln lassen sie in Ruhe, und sie ist nur über deine Angaben auffindbar.</span>
+        </details>
+      </div>
+      <div class="with-info">
+        <label class="check"><input type="checkbox" name="content_search" value="ja"{% if prefill.content_search %} checked{% endif %}> Inhaltssuche für diesen Upload AKTIVIEREN</label>
+        <details class="info"><summary aria-label="Mehr zur Inhaltssuche">?</summary>
+          <span>Mit dem Haken wird der Text der Datei gespeichert, damit du später im Inhalt suchen kannst. Ohne Haken findest du sie über Titel, Tags und Angaben; du kannst die Inhaltssuche auf der Eintragsseite jederzeit nachträglich einschalten. Bei „top secret“ bleibt sie aus.</span>
+        </details>
+      </div>
+      <div class="with-info">
+        <label class="check"><input type="checkbox" name="secret" value="ja"{% if prefill.secret %} checked{% endif %}> Manuelle Eingabe / top secret: Inhalt nicht maschinell lesen</label>
+        <details class="info"><summary aria-label="Mehr zu top secret">?</summary>
+          <span>Mit dem Haken wird die Datei normal abgelegt, aber nie ausgelesen: kein einmaliges Lesen, keine Inhaltssuche, später kein OCR und keine Regeln auf den Inhalt. Gefunden wird sie nur über deine Angaben. Einzige Ausnahme: Eine Mail lässt sich zum Anzeigen einmal lesen, nur nach Warnung und Bestätigung, ohne etwas zu speichern.</span>
+        </details>
+      </div>
+    </fieldset>
+    <label class="drop" data-drop>
+      <span class="drop-title">Dateien hierher ziehen oder klicken</span>
+      <span class="hint">Mehrere auf einmal möglich, bis {{ max_mb }} MB je Datei. Screenshots mit Strg+V einfügen.</span>
+      <input type="file" name="file" multiple required>
+    </label>
+    <button type="submit" class="btn" data-drop-submit>Hochladen</button>
+    <ul class="upload-list" data-drop-list aria-live="polite" hidden></ul>
+  </form>
+  {%- endif %}
+</section>
+{%- endif %}
+
+<section class="card">
+  {%- if view == View::Upload %}
+  <h2>Noch nicht eingeordnet</h2>
+  <p class="hint">Hier stehen Einträge ohne Ort, zum Beispiel weil der gewählte Ordner beim Hochladen schon gelöscht war. Auf ihrer Seite lassen sie sich einordnen.</p>
+  {%- else %}
+  <h2>Alle Bilder</h2>
+  {%- endif %}
+  {%- if tiles.is_empty() %}
+  <div class="empty" role="status">{% if view == View::Upload %}Alles ist eingeordnet.{% else %}Noch keine Bilder.{% endif %}</div>
+  {%- else %}
+  <ul class="tiles">
+    {%- for t in tiles %}
+    <li>
+      <a href="/eintrag/{{ t.id }}" class="tile">
+        {%- if t.thumb %}
+        <img src="/eintrag/{{ t.id }}/vorschau/klein" alt="" loading="lazy">
+        {%- else if t.pending %}
+        <span class="tile-type" title="Vorschau wird erstellt">…</span>
+        {%- else %}
+        <span class="tile-type">{{ t.label }}</span>
+        {%- endif %}
+        <span class="tile-title">{{ t.title }}</span>
+        <span class="tile-meta">{{ t.space }} · {{ t.size }}</span>
+        <span class="tile-meta">{{ t.when }}</span>
+      </a>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- if let Some(m) = more %}
+  <p><a href="{{ m }}">Ältere anzeigen</a></p>
+  {%- endif %}
+  {%- endif %}
+</section>
+{% endblock %}

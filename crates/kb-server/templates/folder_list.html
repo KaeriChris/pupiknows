@@ -1,0 +1,31 @@
+{#- Inhalt einer Stelle im Baum: Ordner, dann Einträge (Variable `list`). -#}
+{%- if list.folders.is_empty() && list.entries.is_empty() && list.unsorted.is_empty() %}
+<div class="empty" role="status">Hier liegt noch nichts.</div>
+{%- endif %}
+{%- if !list.folders.is_empty() %}
+<ul class="folder-list">
+  {%- for f in list.folders %}
+  <li><a href="/ordner/{{ f.id }}"><span class="folder-icon{% if !f.free %} fixed{% endif %}" aria-hidden="true"></span>{{ f.label }}</a>{% if !f.free %} <span class="hint">fest</span>{% endif %}</li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+{%- if !list.entries.is_empty() %}
+<table class="table">
+  <thead><tr><th>Titel</th><th>Abgelegt</th></tr></thead>
+  <tbody>
+  {%- for r in list.entries %}
+    <tr><td class="wrap"><a href="/eintrag/{{ r.id }}">{{ r.title }}</a></td><td>{{ r.when }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- if !list.unsorted.is_empty() %}
+<table class="table">
+  <thead><tr><th>Noch nicht eingeordnet</th><th>Abgelegt</th></tr></thead>
+  <tbody>
+  {%- for r in list.unsorted %}
+    <tr><td class="wrap"><a href="/eintrag/{{ r.id }}">{{ r.title }}</a></td><td>{{ r.when }}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}

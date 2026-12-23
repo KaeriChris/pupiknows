@@ -1,0 +1,23 @@
+[package]
+name = "kb-extract"
+description = "Knowledgebase: isolierter Hilfsprozess für Datei-Parser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cfb = { version = "0.17", default-features = false }
+encoding_rs = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+landlock = "0.4.8"
+libc = "0.2"
+pdf-extract = { version = "0.12.1", default-features = false }
+regex = { version = "1.13", default-features = false, features = ["std", "unicode", "perf"] }
+rustix = { version = "1", default-features = false, features = ["std", "process", "thread", "mm"] }
+seccompiler = "0.5"
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

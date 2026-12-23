@@ -1,0 +1,56 @@
+[package]
+name = "kb-server"
+description = "Knowledgebase: Webserver und Hauptprozess"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "knowledgebase"
+path = "src/main.rs"
+
+[features]
+# Demo-Modus: Befehl `demo` mit Beispieldaten. Nie im normalen Image.
+demo = []
+
+[dependencies]
+argon2 = "0.6"
+askama = { version = "0.16", default-features = false, features = ["derive", "std"] }
+axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1", "http2", "query", "form", "matched-path", "multipart"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
+hkdf = "0.13"
+hmac = { version = "0.13", features = ["zeroize"] }
+http-body = "1.1"
+hyper = { version = "1.13", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "server-auto", "server-graceful", "service", "http1", "http2"] }
+ipnet = { version = "2.12", default-features = false, features = ["std"] }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+regex = { version = "1.13", default-features = false, features = ["std", "unicode", "perf"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled-sqlcipher", "backup", "functions"] }
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "termios"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-pki-types = { version = "1.16", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+subtle = "2.6"
+time = { version = "0.3.55", default-features = false, features = ["std"] }
+tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync", "io-util", "process", "fs"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+tower = { version = "0.5.3", default-features = false, features = ["util", "limit", "timeout"] }
+tower-http = { version = "0.7.1", default-features = false, features = ["timeout"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "env-filter", "ansi", "std"] }
+unicode-normalization = "0.1.26"
+zeroize = { version = "1.9", features = ["zeroize_derive", "serde"] }
+similar = { version = "3.3", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+cfb = { version = "0.17", default-features = false }
+tempfile = "3.27.0"

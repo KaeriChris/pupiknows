@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p class="crumbs no-print"><a href="/eintrag/{{ id }}">Zurück zum Eintrag</a></p>
+<h1 class="entry-title">{{ title }}</h1>
+{%- if ask %}
+<section class="card">
+  <h2>Top secret: Mail wirklich lesen lassen?</h2>
+  <p class="alert" role="alert">Diese Nachricht ist als „top secret“ abgelegt und wird sonst nie maschinell gelesen. Zum Anzeigen liest ein eigener, abgeschotteter Prozess sie jetzt einmal aus. Er endet danach, und es wird nichts gespeichert: weder Text noch Tags noch Suchdaten.</p>
+  <form method="post" action="/eintrag/{{ id }}/mail" class="button-row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="confirm" value="ja">
+    <button type="submit" class="btn">Einmalig lesen und anzeigen</button>
+    <a class="btn-quiet" href="/eintrag/{{ id }}">Abbrechen</a>
+  </form>
+  <p class="hint">Ohne Lesen: Das Original lässt sich auf der Eintragsseite herunterladen.</p>
+</section>
+{%- else %}
+{%- match text %}
+{%- when Some(t) %}
+<article class="card mail-view">
+  <pre class="mail-text">{{ t }}</pre>
+  {%- if !related.children.is_empty() %}
+  <h2>Anhänge</h2>
+  <ul class="plain-list">
+    {%- for (cid, ctitle) in related.children %}
+    <li><a href="/eintrag/{{ cid }}">{{ ctitle }}</a></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</article>
+<p class="hint no-print">Drucken über den Browser (Strg+P). Die Ansicht entsteht bei jedem Öffnen aus der Originaldatei und wird nicht gespeichert{% if secret %}; bei „top secret“ fragt sie jedes Mal neu{% endif %}. Das Original lässt sich auf der Eintragsseite herunterladen.</p>
+{%- when None %}
+<p class="alert" role="alert">Diese Nachricht lässt sich nicht anzeigen. Das Original lässt sich auf der Eintragsseite herunterladen.</p>
+{%- endmatch %}
+{%- endif %}
+{% endblock %}

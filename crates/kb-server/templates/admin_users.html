@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Benutzer{% endblock %}
+{% block content %}
+{% include "admin_tabs.html" %}
+
+<section class="card">
+  <h2>Konten</h2>
+  <table class="table">
+    <thead><tr><th>Konto</th><th>Rolle</th><th>Status</th><th>Letzte Anmeldung</th><th>Sitzungen</th><th><span class="sr-only">Aktion</span></th></tr></thead>
+    <tbody>
+    {%- for r in v.rows %}
+      <tr>
+        <td><div class="who">
+          {%- if let Some(av) = r.user.avatar_version %}<img class="avatar" src="/bild/profil/{{ r.user.id }}?v={{ av }}" alt="">
+          {%- else %}<span class="avatar placeholder" aria-hidden="true">{{ r.user.display_name.chars().next().unwrap_or('?') }}</span>{% endif %}
+          <span><strong>{{ r.user.display_name }}</strong><br><span class="hint">{{ r.user.username }}{% if r.user.id == v.me %} · du{% endif %} · angelegt {{ r.created }}</span></span>
+        </div></td>
+        <td>{% if r.user.is_admin %}<span class="badge">Admin</span>{% else %}Benutzer{% endif %}</td>
+        <td>{% if r.disabled %}<span class="badge warn">gesperrt</span>{% else %}aktiv{% endif %}</td>
+        <td>{% if let Some(l) = r.last_login %}{{ l }}{% else %}noch nie{% endif %}</td>
+        <td>{{ r.sessions }}</td>
+        <td>
+          <details class="menu">
+            <summary class="btn-quiet">Bearbeiten</summary>
+            <div class="menu-body">
+              <form method="post" action="/admin/benutzer/{{ r.user.id }}" class="row-actions">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                {%- if r.user.id != v.me %}
+                {%- if r.user.is_admin %}
+                <button name="action" value="kein-admin" class="btn-quiet">Admin-Rechte entziehen</button>
+                {%- else %}
+                <button name="action" value="admin" class="btn-quiet">Zum Admin machen</button>
+                {%- endif %}
+                {%- if r.disabled %}
+                <button name="action" value="entsperren" class="btn-quiet">Entsperren</button>
+                {%- else %}
+                <button name="action" value="sperren" class="btn-quiet">Sperren</button>
+                {%- endif %}
+                {%- endif %}
+                <button name="action" value="abmelden" class="btn-quiet">Alle Sitzungen beenden</button>
+              </form>
+              {%- if r.user.id != v.me %}
+              <form method="post" action="/admin/benutzer/{{ r.user.id }}/passwort" class="stack">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <label>Neues Passwort für {{ r.user.username }}
+                  <input name="password" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="128" required>
+                </label>
+                <label>Wiederholen
+                  <input name="password2" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="128" required>
+                </label>
+                <button type="submit" class="btn-quiet">Passwort setzen</button>
+              </form>
+              <form method="post" action="/admin/benutzer/{{ r.user.id }}" class="stack danger-zone">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <label class="check"><input type="checkbox" name="confirm" value="yes" required> Wirklich löschen (privater Bereich, Profilbild, Sitzungen und Anmeldeprotokoll gehen verloren)</label>
+                <button name="action" value="loeschen" class="btn-danger">Konto löschen</button>
+              </form>
+              {%- endif %}
+            </div>
+          </details>
+        </td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Neues Konto</h2>
+  <form method="post" action="/admin/benutzer" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Benutzername
+      <input name="username" value="{{ v.new_username }}" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}" required>
+    </label>
+    <label>Anzeigename (optional)
+      <input name="display_name" value="{{ v.new_display_name }}" maxlength="64">
+    </label>
+    <label>Erstes Passwort
+      <input name="password" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="128" required data-strength="new-meter">
+      <span class="meter" id="new-meter" aria-live="polite"><span class="meter-bar"></span><span class="meter-text">Mindestens {{ min_password }} Zeichen. Die Person kann es danach unter „Konto“ ändern.</span></span>
+    </label>
+    <label>Passwort wiederholen
+      <input name="password2" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="128" required>
+    </label>
+    <label class="check"><input type="checkbox" name="is_admin" value="yes"{% if v.new_admin %} checked{% endif %}> Administrator</label>
+    <button type="submit" class="btn">Konto anlegen</button>
+  </form>
+</section>
+{% endblock %}

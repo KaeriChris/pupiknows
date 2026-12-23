@@ -1,0 +1,9 @@
+{#- Antwortknöpfe zu einem Regelkonflikt. Erwartet: action, back, choices, csrf. -#}
+<form method="post" action="{{ action }}" class="button-row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  {%- for o in choices %}
+  <button type="submit" name="choice" value="{{ o.doc_type }}" class="btn-quiet">{{ o.name }} <span class="hint">{{ o.rule_names() }}</span></button>
+  {%- endfor %}
+  <button type="submit" name="choice" value="keine" class="btn-quiet">Keine davon</button>
+</form>

@@ -1,0 +1,167 @@
+# Release: von Hand starten (Actions → Release → Run workflow, Branch main).
+# Veröffentlicht die Version aus Cargo.toml: prüft alles wie die CI, lädt genau
+# das geprüfte Image in die GitHub Container Registry und legt Git-Tag und
+# Release an. Ablauf und Image-Tags: docs/betrieb.md, „Versionen und Releases“.
+
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version prüfen
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      kanal: ${{ steps.v.outputs.kanal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version, Kanal und Änderungen lesen
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+          case "$version" in
+            *-alpha.*) kanal=alpha ;;
+            *-beta.*) kanal=beta ;;
+            *-*) echo "::error::Unbekannte Vorabversion: $version"; exit 1 ;;
+            *) kanal=latest ;;
+          esac
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]] \
+            || { echo "::error::Ungültige Version: $version"; exit 1; }
+          tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')"
+          if grep -qxF "refs/tags/v$version" <<<"$tags"; then
+            echo "::error::v$version gibt es schon. Erst die Version in Cargo.toml erhöhen."
+            exit 1
+          fi
+          .github/release-notes.sh "$version" > notes.md
+          cat notes.md
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "kanal=$kanal" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+          retention-days: 30
+
+  pruefen:
+    name: Prüfungen
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  sbom:
+    name: Stückliste (SBOM)
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: CycloneDX-Liste der Rust-Bibliotheken
+        run: |
+          rustup toolchain install
+          cargo install --locked cargo-cyclonedx@0.5.10
+          cargo cyclonedx --format json --override-filename sbom
+          mkdir out
+          mv crates/kb-server/sbom.json out/sbom-knowledgebase.cdx.json
+          mv crates/kb-extract/sbom.json out/sbom-kb-extract.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+  # Nur dieser Job darf schreiben. Er baut nichts und führt keinen Code aus
+  # Abhängigkeiten aus, sondern lädt nur hoch, was die anderen geprüft haben.
+  veroeffentlichen:
+    name: Veröffentlichen
+    needs: [version, pruefen, sbom]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      KANAL: ${{ needs.version.outputs.kanal }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dl
+      # skopeo statt `docker push`: Docker versucht, gleiche Schichten aus fremden
+      # Images zu übernehmen, die auf dem Runner vorinstalliert sind („Mounted
+      # from …“); ghcr.io lehnt das Image dann mit „unknown blob“ ab.
+      - name: Image hochladen
+        id: image
+        env:
+          ARCHIV: docker-archive:dl/image/image.tar
+        run: |
+          command -v skopeo || { sudo apt-get update; sudo apt-get install -y --no-install-recommends skopeo; }
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          label() { skopeo inspect "$ARCHIV" --format "{{index .Labels \"org.opencontainers.image.$1\"}}"; }
+          test "$(label version)" = "$VERSION"
+          test "$(label revision)" = "$GITHUB_SHA"
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          skopeo copy --digestfile digest.txt "$ARCHIV" "docker://$image:$VERSION"
+          digest="$(cat digest.txt)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      # Der Tag kann von einem abgebrochenen Lauf stammen; dann muss er passen.
+      - name: Git-Tag setzen
+        run: |
+          gh auth setup-git
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"
+      # Ein wiederholter Lauf überspringt ein fertiges Release und ersetzt einen
+      # Entwurf, der beim Hochladen der Anhänge liegen geblieben ist.
+      - name: Release anlegen
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          entwurf="$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null || echo fehlt)"
+          case "$entwurf" in
+            false) exit 0 ;;
+            true) gh release delete "v$VERSION" --yes ;;
+          esac
+          {
+            cat dl/notes/notes.md
+            printf '\n**Image:** `%s:%s`\n\n**Prüfsumme:** `%s`\n' "$IMAGE" "$VERSION" "$DIGEST"
+            printf '\nIn `.env`: `KB_IMAGE=%s:%s@%s`\n' "$IMAGE" "$VERSION" "$DIGEST"
+          } > notes.md
+          vorab=()
+          [ "$KANAL" = latest ] || vorab=(--prerelease)
+          gh release create "v$VERSION" --verify-tag "${vorab[@]}" \
+            --title "Knowledgebase $VERSION" --notes-file notes.md \
+            dl/sbom/*.json dl/image/debian-pakete.txt
+      # Zuletzt, damit der bewegliche Tag nie auf ein halbes Release zeigt.
+      - name: Kanal-Tag weiterschieben
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: skopeo copy "docker://$IMAGE@$DIGEST" "docker://$IMAGE:$KANAL"
+      - name: Abmelden
+        if: always()
+        run: skopeo logout ghcr.io

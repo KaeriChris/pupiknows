@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Ablage{% endblock %}
+{% block content %}
+{% include "admin_tabs.html" %}
+
+<section class="card">
+  <h2>Grundstruktur</h2>
+  <p class="hint">Unter jedem Bereich gibt es diese festen Ebenen. Die Ordner dafür entstehen beim Einordnen von selbst; darunter legen alle mit „Schreiben“ freie Ordner an. Eine Änderung gilt für alles, was ab dann eingeordnet wird. Vorhandene Ordner bleiben, wie sie sind.</p>
+  <form method="post" action="/admin/ablage/struktur" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="stack">
+      <legend>Feste Ebenen</legend>
+      {%- for (key, label, _) in structures %}
+      <label class="check"><input type="radio" name="structure" value="{{ key }}"{% if *key == v.structure %} checked{% endif %}> {{ label }}</label>
+      {%- endfor %}
+    </fieldset>
+    <button type="submit" class="btn">Speichern</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Dokumentarten</h2>
+  <p class="hint">Nur Admins pflegen diese Liste. Umbenennen ändert auch die Namen der festen Ordner. Löschen geht nur, solange nichts die Dokumentart nutzt.</p>
+  <table class="table">
+    <thead><tr><th>Name</th><th>Genutzt</th><th><span class="sr-only">Aktion</span></th></tr></thead>
+    <tbody>
+    {%- for t in v.types %}
+      <tr>
+        <td>{{ t.name }}</td>
+        <td>{{ t.uses }}</td>
+        <td>
+          <details class="menu">
+            <summary class="btn-quiet">Bearbeiten</summary>
+            <div class="menu-body">
+              <form method="post" action="/admin/ablage/arten/{{ t.id }}" class="stack">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <label>Name
+                  <input name="name" value="{{ t.name }}" maxlength="64" required>
+                </label>
+                <button name="action" value="umbenennen" class="btn-quiet">Umbenennen</button>
+              </form>
+              {%- if t.uses == 0 %}
+              <form method="post" action="/admin/ablage/arten/{{ t.id }}" class="stack">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <button name="action" value="loeschen" class="btn-danger">Löschen</button>
+              </form>
+              {%- endif %}
+            </div>
+          </details>
+        </td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- if v.types.is_empty() %}
+  <div class="empty" role="status">Noch keine Dokumentarten.</div>
+  {%- endif %}
+  <h3>Neue Dokumentart</h3>
+  <form method="post" action="/admin/ablage/arten" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name
+      <input name="name" maxlength="64" required>
+    </label>
+    <button type="submit" class="btn">Anlegen</button>
+  </form>
+</section>
+{% endblock %}

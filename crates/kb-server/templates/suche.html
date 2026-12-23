@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}Suche{% endblock %}
+{% block content %}
+<h1>Suche</h1>
+<search>
+  <form method="get" action="/suche" class="search-form">
+    <label class="sr-only" for="q">Suchbegriffe</label>
+    <input type="search" id="q" name="q" value="{{ search.q }}" maxlength="200" autocomplete="off" placeholder="z. B. Strom Rechnung 2025"{% if results.is_none() %} autofocus{% endif %}>
+    <button type="submit" class="btn">Suchen</button>
+    <details class="info"><summary aria-label="So funktioniert die Suche">?</summary>
+      <span>Gesucht wird in Titel, Dateiname, Tags, Dokumentart, Ordner, Datum, Absender und Beschreibung, dazu im Text von Notizen und von Dateien mit Inhaltssuche. Alle Wörter müssen vorkommen. In den Angaben zählen auch Wortteile („rechnung“ findet „Stromrechnung“), in Texten der Wortanfang; Wörter mit ein oder zwei Buchstaben nur als ganzes Wort. Mit "Anführungszeichen" suchst du nach genauem Wortlaut.</span>
+    </details>
+    {#- Gesetzte Filter stehen unter dem Formular; zugeklappt bleiben die Treffer oben. -#}
+    <details class="more filters"{% if error.is_some() %} open{% endif %}><summary>Filter{% if !active.is_empty() %} <span class="badge">{{ active.len() }} gesetzt</span>{% endif %}</summary>
+      <div class="field-row">
+        {%- for s in selects %}
+        <label>{{ s.label }}
+          <select name="{{ s.name }}">
+            <option value="">alle</option>
+            {%- for (value, label, chosen) in s.options %}
+            <option value="{{ value }}"{% if *chosen %} selected{% endif %}>{{ label }}</option>
+            {%- endfor %}
+          </select>
+        </label>
+        {%- endfor %}
+        <label>Tag
+          <input name="tag" value="{{ search.filter.tag.as_deref().unwrap_or_default() }}" maxlength="50" autocomplete="off">
+        </label>
+        <label>Datum von
+          <input type="date" name="von" value="{{ search.filter.from.as_deref().unwrap_or_default() }}">
+        </label>
+        <label>Datum bis
+          <input type="date" name="bis" value="{{ search.filter.to.as_deref().unwrap_or_default() }}">
+        </label>
+      </div>
+      <p class="hint">Als Datum zählt das des Dokuments, sonst der Tag der Ablage.</p>
+    </details>
+  </form>
+</search>
+{%- if !active.is_empty() %}
+<ul class="tag-list" aria-label="Gesetzte Filter">
+  {%- for (label, url) in active %}
+  <li class="tag">{{ label }} <a href="{{ url }}" aria-label="Filter {{ label }} aufheben">×</a></li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+{%- if let Some(e) = error %}
+<p class="alert" role="alert">{{ e }}</p>
+{%- endif %}
+{%- if let Some(r) = results %}
+<section class="card">
+  <h2>Treffer</h2>
+  {%- if r.rows.is_empty() %}
+  <div class="empty" role="status">{% if r.newer.is_some() %}Keine weiteren Treffer.{% else %}Nichts gefunden. Versuche weniger oder kürzere Wörter{% if !active.is_empty() %} oder hebe einen Filter auf{% endif %}. Im Text einer Datei wird nur gesucht, wenn ihre Inhaltssuche an ist.{% endif %}</div>
+  {%- else %}
+  <ol class="hits" start="{{ r.first }}">
+    {%- for h in r.rows %}
+    <li>
+      <a class="hit-title" href="{{ h.href }}">{% for p in h.shown.title %}{% if p.hit %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}</a>
+      <p class="hit-meta">{{ h.kind }} · {{ h.space }}{% if let Some(d) = h.doc_type %} · {{ d }}{% endif %}{% if let Some(d) = h.date %} · vom {{ d }}{% endif %} · geändert {{ h.when }}</p>
+      {%- for (label, text) in h.shown.found %}
+      <p class="hit-text"><span class="hint">{{ label }}:</span> {% for p in text %}{% if p.hit %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}</p>
+      {%- endfor %}
+      {%- if h.shown.content_only %}
+      <p class="hit-text hint">Im Inhalt gefunden.</p>
+      {%- endif %}
+      {%- if !h.tags.is_empty() %}
+      <ul class="tag-list" aria-label="Tags">
+        {%- for (t, u) in h.tags %}
+        <li class="tag"><a href="/suche?tag={{ u }}">{{ t }}</a></li>
+        {%- endfor %}
+      </ul>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ol>
+  {%- endif %}
+  {%- if r.capped %}
+  <p class="hint">Es gibt noch mehr Treffer. Ein weiteres Suchwort oder ein Filter grenzt sie ein.</p>
+  {%- endif %}
+  {%- if r.newer.is_some() || r.older.is_some() %}
+  <nav class="pager" aria-label="Seiten">
+    {%- if let Some(u) = r.newer %}
+    <a href="{{ u }}" rel="prev">Vorige Seite</a>
+    {%- endif %}
+    {%- if let Some(u) = r.older %}
+    <a href="{{ u }}" rel="next">Nächste Seite</a>
+    {%- endif %}
+  </nav>
+  {%- endif %}
+  <form method="post" action="/suche/ansichten" class="inline-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {%- for (name, value) in search.fields() %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {%- endfor %}
+    <label>Diese Suche als Ansicht speichern
+      <input name="name" maxlength="64" required autocomplete="off" placeholder="Name der Ansicht">
+    </label>
+    <button type="submit" class="btn-quiet">Speichern</button>
+  </form>
+  <p class="hint">Eine Ansicht mit demselben Namen wird ersetzt. Nur du siehst deine Ansichten.</p>
+  <p><a href="/suche">Neue Suche, Ansichten und alle Tags</a></p>
+</section>
+{%- else %}
+{%- if !views.is_empty() %}
+<section class="card">
+  <h2>Meine Ansichten</h2>
+  <ul class="tag-list">
+    {%- for v in views %}
+    <li class="tag"><a href="{{ v.url }}">{{ v.name }}</a>
+      <form method="post" action="/suche/ansichten/{{ v.id }}/loeschen" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="tag-remove" aria-label="Ansicht {{ v.name }} löschen">×</button>
+      </form>
+    </li>
+    {%- endfor %}
+  </ul>
+</section>
+{%- endif %}
+<section class="card">
+  <h2>Tags</h2>
+  {%- if tags.is_empty() %}
+  <div class="empty" role="status">Noch keine Tags.</div>
+  {%- else %}
+  <ul class="tag-list">
+    {%- for t in tags %}
+    <li class="tag"><a href="/suche?tag={{ t.url }}">{{ t.tag }}</a> <span class="hint">{{ t.count }}</span></li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</section>
+{%- endif %}
+{% endblock %}

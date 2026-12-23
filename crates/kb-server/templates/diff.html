@@ -1,0 +1,27 @@
+{#- Unterschied (diff.rs); erwartet `cmp`. Vorzeichen stehen als Text da, damit
+   Farbe nicht die einzige Kennzeichnung ist. -#}
+{%- if let Some((old, new)) = cmp.title %}
+<p class="diff-title">Titel: <del>{{ old }}</del> → <ins>{{ new }}</ins></p>
+{%- endif %}
+{%- if cmp.diff.rows.is_empty() %}
+<p class="hint">Der Text ist gleich.</p>
+{%- else %}
+<p class="hint">{{ cmp.diff.added }} Zeile{% if cmp.diff.added != 1 %}n{% endif %} neu (+), {{ cmp.diff.removed }} Zeile{% if cmp.diff.removed != 1 %}n{% endif %} entfernt (−).</p>
+<div class="diff" tabindex="0" role="group" aria-label="Unterschied im Text">
+  {%- for r in cmp.diff.rows %}
+  {%- match r %}
+  {%- when crate::diff::Row::Gap with (n) %}
+  <div class="diff-gap">… {{ n }} unveränderte Zeile{% if *n != 1 %}n{% endif %}</div>
+  {%- when crate::diff::Row::Same with (t) %}
+  <div class="diff-line"><span class="diff-sign"> </span><span>{{ t }}</span></div>
+  {%- when crate::diff::Row::Removed with (parts) %}
+  <div class="diff-line is-old"><span class="diff-sign">−</span><del>{% for p in parts %}{% if p.changed %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}</del></div>
+  {%- when crate::diff::Row::Added with (parts) %}
+  <div class="diff-line is-new"><span class="diff-sign">+</span><ins>{% for p in parts %}{% if p.changed %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}</ins></div>
+  {%- endmatch %}
+  {%- endfor %}
+</div>
+{%- if cmp.diff.truncated %}
+<p class="hint">Es gibt mehr Unterschiede, als hier Platz haben. Gezeigt wird der Anfang.</p>
+{%- endif %}
+{%- endif %}

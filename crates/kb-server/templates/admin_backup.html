@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Backup{% endblock %}
+{% block content %}
+{% include "admin_tabs.html" %}
+
+<section class="card">
+  <h2>Backup</h2>
+  <p class="hint">Ein Backup ist eine Datei mit der ganzen Datenbank und allen Dateien, verschlüsselt wie das Original. Es wird nach dem Erstellen sofort geprüft; die App läuft dabei weiter. Die letzten {{ keep }} bleiben auf dem Server.</p>
+  {%- if let Some(r) = v.running %}
+  <p class="ok" role="status">{{ r }}. Die Seite aktualisiert sich von selbst.</p>
+  {%- else %}
+  <form method="post" action="/admin/backup" class="inline-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn">Backup erstellen</button>
+  </form>
+  {%- endif %}
+</section>
+
+<section class="card">
+  <h2>Vorhandene Backups</h2>
+  {%- if v.rows.is_empty() %}
+  <div class="empty" role="status">Noch keine Backups.</div>
+  {%- else %}
+  <table class="table">
+    <thead><tr><th>Erstellt</th><th>Größe</th><th><span class="sr-only">Aktion</span></th></tr></thead>
+    <tbody>
+    {%- for r in v.rows %}
+      <tr>
+        <td>{{ r.when }}</td>
+        <td>{{ r.size }}</td>
+        <td>
+          <div class="row-actions">
+            <a class="btn-quiet" href="/admin/backup/{{ r.name }}/datei" aria-label="Backup vom {{ r.when }} herunterladen">Herunterladen</a>
+            {%- if v.running.is_none() %}
+            <form method="post" action="/admin/backup/{{ r.name }}/pruefen">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button type="submit" class="btn-quiet" aria-label="Backup vom {{ r.when }} prüfen">Prüfen</button>
+            </form>
+            {%- endif %}
+          </div>
+        </td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+  <p class="hint">Bitte regelmäßig herunterladen und woanders aufbewahren: Backups auf dem Server helfen nicht, wenn dessen Platte ausfällt.</p>
+</section>
+
+<section class="card">
+  <h2>Einspielen</h2>
+  <p class="hint">Geht nur auf dem Server, damit ein gekapertes Admin-Konto nicht alles überschreiben kann: App anhalten, dann <code>docker compose run --rm knowledgebase restore /data/backups/…</code>. Die Schritte stehen in der Betriebs-Anleitung. {% if passphrase_mode %}Nötig ist die Passphrase, die beim Erstellen galt. Ohne sie ist ein Backup wertlos.{% else %}Nötig ist dieselbe Schlüsseldatei. Sie steckt nicht im Backup; bewahre sie getrennt davon auf, ohne sie ist es wertlos.{% endif %}</p>
+</section>
+{% endblock %}

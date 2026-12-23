@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Konto{% endblock %}
+{% block content %}
+<h1>Konto</h1>
+<p class="lead">{{ v.display_name }} · {{ v.username }}{% if v.is_admin %} · Administrator{% endif %}</p>
+{%- if let Some(n) = v.notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if let Some(e) = v.error %}
+<p class="alert" role="alert">{{ e }}</p>
+{%- endif %}
+
+<section class="card">
+  <h2>Profil</h2>
+  <div class="profile">
+    {%- if let Some(av) = v.avatar_version %}
+    <img class="avatar lg" src="/bild/profil/{{ v.user_id }}?v={{ av }}" alt="Profilbild">
+    {%- else %}
+    <span class="avatar lg placeholder" aria-hidden="true">{{ v.display_name.chars().next().unwrap_or('?') }}</span>
+    {%- endif %}
+    <div class="stack">
+      <form method="post" action="/konto/bild" enctype="multipart/form-data" class="stack">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Profilbild (PNG, JPG oder WebP, bis 10 MB)
+          <input type="file" name="file" accept="image/png,image/jpeg,image/webp" required data-crop-file>
+        </label>
+        <label class="check"><input type="checkbox" data-crop-toggle> Ausschnitt selbst wählen</label>
+        <div class="cropper" data-cropper hidden>
+          <div class="crop-view" tabindex="0" role="img" aria-label="Ausschnitt: mit Maus, Finger oder Pfeiltasten verschieben, mit + und − zoomen">
+            <img alt="" draggable="false">
+          </div>
+          <label>Zoom
+            <input type="range" min="1" max="5" step="0.01" value="1" data-crop-zoom>
+          </label>
+        </div>
+        <input type="hidden" name="crop_x" disabled>
+        <input type="hidden" name="crop_y" disabled>
+        <input type="hidden" name="crop_size" disabled>
+        <input type="hidden" name="crop_width" disabled>
+        <input type="hidden" name="crop_height" disabled>
+        <span class="hint">Ohne eigenen Ausschnitt wird das Bild mittig quadratisch zugeschnitten. Gespeichert wird es ohne Metadaten (z. B. GPS).</span>
+        <button type="submit" class="btn-quiet">Bild hochladen</button>
+      </form>
+      {%- if v.avatar_version.is_some() %}
+      <form method="post" action="/konto/bild-entfernen">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="btn-quiet">Bild entfernen</button>
+      </form>
+      {%- endif %}
+    </div>
+  </div>
+  <form method="post" action="/konto/name" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Anzeigename
+      <input name="display_name" value="{{ v.display_name }}" maxlength="64" required>
+    </label>
+    <button type="submit" class="btn-quiet">Namen speichern</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Passwort ändern</h2>
+  <form method="post" action="/konto/passwort" class="stack narrow-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Bisheriges Passwort
+      <input name="current" type="password" autocomplete="current-password" maxlength="512" required>
+    </label>
+    <label>Neues Passwort
+      <input name="password" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="128" required data-strength="pw-meter">
+      <span class="meter" id="pw-meter" aria-live="polite"><span class="meter-bar"></span><span class="meter-text">Mindestens {{ min_password }} Zeichen.</span></span>
+    </label>
+    <label>Neues Passwort wiederholen
+      <input name="password2" type="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="128" required>
+    </label>
+    <button type="submit" class="btn">Passwort ändern</button>
+  </form>
+  <p class="hint">Danach werden alle anderen Sitzungen beendet.</p>
+</section>
+
+<section class="card">
+  <h2>Angemeldete Geräte</h2>
+  <table class="table">
+    <thead><tr><th>Gerät</th><th>Adresse</th><th>Angemeldet</th><th>Zuletzt aktiv</th><th><span class="sr-only">Aktion</span></th></tr></thead>
+    <tbody>
+    {%- for s in v.sessions %}
+      <tr>
+        <td>{% if s.user_agent.is_empty() %}unbekannt{% else %}{{ s.user_agent }}{% endif %}</td>
+        <td>{{ s.client_ip }}</td>
+        <td>{{ s.created }}</td>
+        <td>{{ s.last_seen }}</td>
+        <td>
+          {%- if s.current %}<span class="badge">dieses Gerät</span>
+          {%- else %}
+          <form method="post" action="/konto/sitzung-beenden" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="id" value="{{ s.id }}">
+            <button type="submit" class="btn-quiet">Beenden</button>
+          </form>
+          {%- endif %}
+        </td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- if v.sessions.len() > 1 %}
+  <form method="post" action="/konto/sitzung-beenden">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="others">
+    <button type="submit" class="btn-quiet">Alle anderen Geräte abmelden</button>
+  </form>
+  {%- endif %}
+</section>
+
+<section class="card">
+  <h2>Letzte Anmeldeversuche</h2>
+  {%- if v.attempts.is_empty() %}
+  <p class="hint">Noch keine.</p>
+  {%- else %}
+  <table class="table">
+    <thead><tr><th>Zeit</th><th>Adresse</th><th>Ergebnis</th></tr></thead>
+    <tbody>
+    {%- for a in v.attempts %}
+      <tr{% if !a.success %} class="warn"{% endif %}><td>{{ a.at }}</td><td>{{ a.client_ip }}</td><td>{% if a.success %}erfolgreich{% else %}fehlgeschlagen{% endif %}</td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Regelkonflikte{% endblock %}
+{% block content %}
+{% include "admin_tabs.html" %}
+
+<section class="card">
+  <h2>Regelkonflikte</h2>
+  <p class="hint">Hier wollen Regeln eines geteilten Bereichs für dieselben Dateien verschiedene Dokumentarten setzen. Deine Wahl gilt für alle Dateien der Zeile (bis 500 auf einmal). Damit es nicht wieder passiert, sollte jemand mit „Verwalten“ im Bereich die Regeln anpassen; offene Fragen werden danach neu ausgewertet.</p>
+  <p class="hint">Dateien und Regelnamen siehst du nur, wo du selbst „Schreiben“ hast.</p>
+  {%- if v.report.groups.is_empty() %}
+  <div class="empty" role="status">Keine offenen Konflikte in geteilten Bereichen.</div>
+  {%- else %}
+  <ul class="plain-list question-list">
+    {%- for g in v.report.groups %}
+    <li>
+      <strong>{{ g.space_name }}</strong> · {{ g.count }} {% if g.count == 1 %}Datei{% else %}Dateien{% endif %}
+      {%- if !g.examples.is_empty() %}
+      <span class="hint">z. B.{% for (id, title) in g.examples %} <a href="/eintrag/{{ id }}">{{ title }}</a>{% if !loop.last %},{% endif %}{% endfor %}</span>
+      {%- endif %}
+      <form method="post" action="/admin/regeln" class="button-row">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="space" value="{{ g.space }}">
+        <input type="hidden" name="key" value="{{ g.key }}">
+        {%- for o in g.choices %}
+        <button type="submit" name="choice" value="{{ o.doc_type }}" class="btn-quiet">{{ o.name }} <span class="hint">{{ o.rule_names() }}</span></button>
+        {%- endfor %}
+        <button type="submit" name="choice" value="keine" class="btn-quiet">Keine davon</button>
+      </form>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if v.report.private > 0 %}
+  <p class="hint">Dazu {{ v.report.private }} offene {% if v.report.private == 1 %}Frage{% else %}Fragen{% endif %} in privaten Bereichen. Die beantworten nur die Besitzer auf ihrer Ablage-Seite.</p>
+  {%- endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,15 @@
+<h1>Verwaltung</h1>
+<nav class="tabs" aria-label="Verwaltung">
+  <a href="/admin/benutzer"{% if tab == "benutzer" %} aria-current="page"{% endif %}>Benutzer</a>
+  <a href="/admin/bereiche"{% if tab == "bereiche" %} aria-current="page"{% endif %}>Bereiche</a>
+  <a href="/admin/ablage"{% if tab == "ablage" %} aria-current="page"{% endif %}>Ablage</a>
+  <a href="/admin/regeln"{% if tab == "regeln" %} aria-current="page"{% endif %}>Regelkonflikte</a>
+  <a href="/admin/backup"{% if tab == "backup" %} aria-current="page"{% endif %}>Backup</a>
+  <a href="/admin/einstellungen"{% if tab == "einstellungen" %} aria-current="page"{% endif %}>Einstellungen</a>
+</nav>
+{%- if let Some(n) = v.notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if let Some(e) = v.error %}
+<p class="alert" role="alert">{{ e }}</p>
+{%- endif %}

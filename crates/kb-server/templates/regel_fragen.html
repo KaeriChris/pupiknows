@@ -1,0 +1,20 @@
+{#- Offene Fragen „Welche Regel soll gelten?“. Erwartet: questions, back, csrf. -#}
+{%- if !questions.list.is_empty() %}
+<section class="card" id="regelfragen">
+  <h2>Welche Regel soll gelten? <span class="badge">{{ questions.total }}</span></h2>
+  <p class="hint">Bei diesen Dateien wollen Regeln verschiedene Dokumentarten setzen. Bis zur Entscheidung bleiben sie ohne Dokumentart; Tags sind schon gesetzt. Anhänge einer Mail folgen ihr.</p>
+  <ul class="plain-list question-list">
+    {%- for q in questions.list %}
+    <li>
+      <a href="/eintrag/{{ q.entry }}">{{ q.title }}</a>
+      {%- let choices = &q.choices %}
+      {%- let action = q.action() %}
+      {% include "regel_antwort.html" %}
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- if questions.total > questions.list.len() %}
+  <p class="hint">Hier stehen die neuesten {{ questions.list.len() }}. Die übrigen rücken nach.</p>
+  {%- endif %}
+</section>
+{%- endif %}
