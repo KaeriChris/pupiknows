@@ -4,7 +4,7 @@
 # Basis-Images per SHA-256-Digest fixiert; Aktualisierung per PR (Dependabot).
 
 # ---------- Bauen ----------
-FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS build
+FROM rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS build
 WORKDIR /src
 ENV CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0
 # Leer für das normale Image; nur compose.demo.yaml setzt FEATURES=demo.
