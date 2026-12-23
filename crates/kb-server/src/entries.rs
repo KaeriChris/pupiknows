@@ -745,7 +745,8 @@ pub fn move_to(
     Ok(Ok(()))
 }
 
-/// Ändert den Titel (braucht „Schreiben“); bei Notizen als neue Version.
+/// Ändert den Titel einer Datei (braucht „Schreiben“). Notizen ändert nur
+/// [`crate::notes::update`]: Dort entsteht eine Version, die Platz braucht.
 pub fn rename(
     c: &mut Connection,
     user: i64,
@@ -753,17 +754,15 @@ pub fn rename(
     title: &str,
 ) -> Result<Result<(), Denied>, DbError> {
     let tx = c.transaction()?;
-    let e = match get(&tx, user, id, Role::Write)? {
-        Ok(e) => e,
+    match get(&tx, user, id, Role::Write)? {
+        Ok(e) if e.kind == Kind::File => {}
+        Ok(_) => return Ok(Err(Denied::NotFound)),
         Err(d) => return Ok(Err(d)),
-    };
+    }
     tx.execute(
         "UPDATE entries SET title = ?2, updated_at = ?3 WHERE id = ?1",
         params![id, title, token::now()],
     )?;
-    if e.kind == Kind::Note && e.title != title {
-        crate::notes::record(&tx, user, id, None)?;
-    }
     tx.commit()?;
     Ok(Ok(()))
 }

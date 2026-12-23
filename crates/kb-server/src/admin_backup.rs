@@ -22,7 +22,7 @@ use serde::Deserialize;
 
 use crate::{
     app::AppState,
-    backup::{self, BackupError, Info, Progress, Report},
+    backup::{self, BackupError, Condition, Info, Progress, Report},
     blobs::BlobError,
     config::KeyMode,
     db::{self, Db},
@@ -171,9 +171,16 @@ async fn run(state: Arc<AppState>, db: Db, job: Job, progress: Arc<Progress>) {
             work.map(|r| r.map(|(name, report)| outcome(&name, true, report)))
         }
         Job::Verify { name, path } => {
-            tokio::task::spawn_blocking(move || backup::verify(&data_dir, &path, &keys, &progress))
-                .await
-                .map(|r| r.map(|report| outcome(&name, false, report)))
+            let file = name.clone();
+            tokio::task::spawn_blocking(move || {
+                let result = backup::verify(&data_dir, &path, &keys, &progress);
+                if let Err(e) = backup::mark(&data_dir, &file, Condition::of(&result)) {
+                    tracing::warn!(error = %e, "Backup: Zustand nicht im Namen vermerkt");
+                }
+                result
+            })
+            .await
+            .map(|r| r.map(|report| outcome(&name, false, report)))
         }
     };
     let last = result
@@ -193,6 +200,8 @@ struct Row {
     name: String,
     when: String,
     size: String,
+    /// Bekannter Schaden, sonst leer.
+    damage: &'static str,
 }
 
 /// Daten der Seite (Name `v` wie bei den anderen Verwaltungsseiten).
@@ -243,10 +252,15 @@ pub async fn page(
     let mut v = BackupView {
         rows: rows
             .into_iter()
-            .map(|Info { name, size }| Row {
-                when: when(&name),
-                size: human_size(size),
-                name,
+            .map(|i: Info| Row {
+                when: when(&i.name),
+                size: human_size(i.size),
+                damage: match i.state {
+                    Condition::Healthy => "",
+                    Condition::Gaps => "mit Lücken",
+                    Condition::Unusable => "unbrauchbar",
+                },
+                name: i.name,
             })
             .collect(),
         ..BackupView::default()

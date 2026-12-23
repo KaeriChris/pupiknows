@@ -1,4 +1,4 @@
-//! Seiten und Vorlagen. Inhalte der Bereiche folgen in den Threads C bis F.
+//! Gemeinsames aller Seiten: Rahmen, Fehlerseiten und das Rendern der Vorlagen.
 
 use std::sync::Arc;
 

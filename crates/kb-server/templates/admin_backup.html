@@ -5,7 +5,7 @@
 
 <section class="card">
   <h2>Backup</h2>
-  <p class="hint">Ein Backup ist eine Datei mit der ganzen Datenbank und allen Dateien, verschlüsselt wie das Original. Es wird nach dem Erstellen sofort geprüft; die App läuft dabei weiter. Die letzten {{ keep }} bleiben auf dem Server.</p>
+  <p class="hint">Ein Backup ist eine Datei mit der ganzen Datenbank und allen Dateien, verschlüsselt wie das Original. Es wird nach dem Erstellen sofort geprüft; die App läuft dabei weiter. Höchstens {{ keep }} bleiben auf dem Server: Ist ein neues heil, entfallen zuerst unbrauchbare und solche mit Lücken, dann die ältesten.</p>
   {%- if let Some(r) = v.running %}
   <p class="ok" role="status">{{ r }}. Die Seite aktualisiert sich von selbst.</p>
   {%- else %}
@@ -26,7 +26,7 @@
     <tbody>
     {%- for r in v.rows %}
       <tr>
-        <td>{{ r.when }}</td>
+        <td>{{ r.when }}{% if !r.damage.is_empty() %} ({{ r.damage }}){% endif %}</td>
         <td>{{ r.size }}</td>
         <td>
           <div class="row-actions">

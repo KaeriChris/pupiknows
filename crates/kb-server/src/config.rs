@@ -362,7 +362,7 @@ pub fn parse_hosts(var: &'static str, list: &str) -> Result<Vec<String>, ConfigE
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet, HashMap};
 
     use super::*;
 
@@ -427,6 +427,41 @@ mod tests {
     fn plain_http_only_behind_proxy() {
         let c = load(&[("KB_TLS", "off"), ("KB_TRUSTED_PROXIES", "172.20.0.2")]).unwrap();
         assert_eq!(c.tls, TlsMode::Off);
+    }
+
+    /// Was in der Anleitung steht, muss es geben und über `.env` ankommen.
+    #[test]
+    fn documented_settings_reach_the_container() {
+        const FIXED: [&str; 3] = ["KB_LISTEN", "KB_DATA_DIR", "KB_MASTER_KEY_FILE"];
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let read = |p: &str| std::fs::read_to_string(format!("{root}/{p}")).unwrap();
+        let docs = read("docs/betrieb.md");
+        let documented: BTreeSet<&str> = docs
+            .lines()
+            .filter(|l| l.starts_with("| `KB_"))
+            .filter_map(|l| l.split('|').nth(1))
+            .flat_map(|cell| cell.split('`').filter(|s| s.starts_with("KB_")))
+            .collect();
+        let source = include_str!("config.rs");
+        let mut used: BTreeSet<&str> = source
+            .split("mod tests")
+            .next()
+            .unwrap()
+            .split('"')
+            .filter(|s| s.starts_with("KB_") && !s.contains('/'))
+            .collect();
+        used.insert("KB_LOG");
+        assert_eq!(documented, used);
+
+        let compose = read("compose.yaml");
+        let passed: BTreeSet<&str> = compose
+            .lines()
+            .filter_map(|l| l.trim().split_once(": "))
+            .filter(|(k, v)| v.starts_with(&format!("${{{k}:-")))
+            .map(|(k, _)| k)
+            .collect();
+        let expected = documented.into_iter().filter(|k| !FIXED.contains(k));
+        assert_eq!(passed, expected.collect());
     }
 
     #[test]

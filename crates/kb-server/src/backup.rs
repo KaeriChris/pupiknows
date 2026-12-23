@@ -195,6 +195,39 @@ pub struct Report {
     pub damaged: usize,
 }
 
+/// Bekannter Zustand eines Backups, vom besten zum schlechtesten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Condition {
+    /// Kein Schaden bekannt.
+    Healthy,
+    /// Brauchbar, aber einzelne Dateien fehlen oder waren schon beschädigt.
+    Gaps,
+    /// Die Backup-Datei selbst ist beschädigt und lässt sich nicht einspielen.
+    Unusable,
+}
+
+impl Condition {
+    /// Zusatz im Dateinamen.
+    fn mark(self) -> &'static str {
+        match self {
+            Self::Healthy => "",
+            Self::Gaps => "-mit-luecken",
+            Self::Unusable => "-unbrauchbar",
+        }
+    }
+
+    /// Was das Ergebnis einer Prüfung über das Backup sagt. Ein falscher
+    /// Schlüssel zählt nicht als Schaden: Nach dem Einspielen eines Backups mit
+    /// anderer Passphrase wären sonst gute Backups zuerst an der Reihe.
+    pub fn of(result: &Result<Report, BackupError>) -> Self {
+        match result {
+            Ok(r) if r.damaged > 0 => Self::Gaps,
+            Err(BackupError::Damaged | BackupError::NotABackup) => Self::Unusable,
+            _ => Self::Healthy,
+        }
+    }
+}
+
 /// Ein Backup im Ordner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Info {
@@ -202,6 +235,8 @@ pub struct Info {
     pub name: String,
     /// Größe in Byte.
     pub size: u64,
+    /// Zustand laut Name.
+    pub state: Condition,
 }
 
 /// Ordner der Backups.
@@ -229,13 +264,24 @@ fn stamp(ts: i64) -> String {
     )
 }
 
+fn file_name(ts: i64, state: Condition) -> String {
+    format!("knowledgebase-{}{}.kbb", stamp(ts), state.mark())
+}
+
+/// Name ohne Zusatz und Endung, dazu der vermerkte Zustand.
+fn split_name(name: &str) -> Option<(&str, Condition)> {
+    let base = name.strip_suffix(".kbb")?;
+    let marked = [Condition::Gaps, Condition::Unusable]
+        .into_iter()
+        .find_map(|s| Some((base.strip_suffix(s.mark())?, s)));
+    Some(marked.unwrap_or((base, Condition::Healthy)))
+}
+
 /// Pfad zu einem Namen aus einer Anfrage. Nur genau die Form, die die App
 /// selbst vergibt; Pfadteile sind so ausgeschlossen.
 pub fn find(data_dir: &Path, name: &str) -> Option<PathBuf> {
-    let (date, time) = name
-        .strip_prefix("knowledgebase-")?
-        .strip_suffix(".kbb")?
-        .split_once('-')?;
+    let (base, _) = split_name(name)?;
+    let (date, time) = base.strip_prefix("knowledgebase-")?.split_once('-')?;
     let digits = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
     let path = dir(data_dir).join(name);
     (digits(date, 8) && digits(time, 6) && path.is_file()).then_some(path)
@@ -256,7 +302,8 @@ pub fn list(data_dir: &Path) -> io::Result<Vec<Info>> {
             .and_then(|n| Some((n.to_owned(), find(data_dir, n)?)))
         {
             let size = fs::metadata(path)?.len();
-            out.push(Info { name, size });
+            let state = split_name(&name).map_or(Condition::Healthy, |(_, s)| s);
+            out.push(Info { name, size, state });
         }
     }
     // Der Zeitpunkt steht sortierbar im Namen.
@@ -409,9 +456,19 @@ pub fn create(
         fs::remove_file(&snapshot)?;
         let report = extract(&part, keys, &tmp.join("check.db"), None, progress)?;
         // Zwei Backups in derselben Sekunde überschreiben sich nicht.
+        let state = if report.damaged > 0 {
+            Condition::Gaps
+        } else {
+            Condition::Healthy
+        };
+        let taken = |t, state| dir(data_dir).join(file_name(t, state)).exists();
         let name = (now..)
-            .map(|t| format!("knowledgebase-{}.kbb", stamp(t)))
-            .find(|n| !dir(data_dir).join(n).exists())
+            .find(|t| {
+                ![Condition::Healthy, Condition::Gaps, Condition::Unusable]
+                    .into_iter()
+                    .any(|s| taken(*t, s))
+            })
+            .map(|t| file_name(t, state))
             .ok_or(BackupError::NotABackup)?;
         fs::rename(&part, dir(data_dir).join(&name))?;
         sync_dir(&dir(data_dir))?;
@@ -422,15 +479,34 @@ pub fn create(
     })
 }
 
-/// Entfernt die ältesten Backups; `new` bleibt immer, auch wenn die Uhr falsch
+/// Merkt sich im Namen, was eine Prüfung gefunden hat; besser wird ein Zustand nie.
+pub fn mark(data_dir: &Path, name: &str, state: Condition) -> io::Result<()> {
+    let Some((base, before)) = split_name(name) else {
+        return Ok(());
+    };
+    if state <= before {
+        return Ok(());
+    }
+    let dir = dir(data_dir);
+    fs::rename(
+        dir.join(name),
+        dir.join(format!("{base}{}.kbb", state.mark())),
+    )?;
+    sync_dir(&dir)
+}
+
+/// Behält [`KEEP`] Backups: Zuerst fallen die unbrauchbaren weg, dann die mit
+/// Lücken, dann die ältesten. `new` bleibt immer, auch wenn die Uhr falsch
 /// geht. Nur nach einem heilen Backup aufrufen: Sonst verschwänden nach und
 /// nach die Backups mit den letzten heilen Fassungen beschädigter Dateien.
 fn prune(data_dir: &Path, new: &str) -> io::Result<()> {
     let mut old = list(data_dir)?;
     old.retain(|i| i.name != new);
+    // Bleibt innerhalb jeder Gruppe nach Alter sortiert.
+    old.sort_by_key(|i| i.state);
     for i in old.iter().skip(KEEP - 1) {
         fs::remove_file(dir(data_dir).join(&i.name))?;
-        tracing::info!(name = %i.name, "Ältestes Backup entfernt");
+        tracing::info!(name = %i.name, "Altes Backup entfernt");
     }
     Ok(())
 }
@@ -680,6 +756,12 @@ fn ready_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("restore")
 }
 
+/// Hier sammeln sich beim Tausch die alten Daten. Der feste Name sorgt dafür,
+/// dass sie auch nach einem Abbruch zusammenbleiben.
+fn aside_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("restore.old")
+}
+
 /// Packt ein Backup aus, prüft es und tauscht es gegen die vorhandenen Daten.
 /// Bis zum Tausch bleibt alles, wie es war. Liefert den Ordner mit den alten
 /// Daten, falls es welche gab. Der Server darf dabei nicht laufen.
@@ -689,7 +771,9 @@ pub fn restore(
     keys: &Keys,
 ) -> Result<(Report, Option<PathBuf>), BackupError> {
     // Ein früheres Einspielen zuerst zu Ende bringen.
-    finish_restore(data_dir)?;
+    if let Some(old) = finish_restore(data_dir)? {
+        tracing::warn!(alt = %old.display(), "Früheres Einspielen abgeschlossen");
+    }
     let part = part_dir(data_dir);
     remove_dir(&part)?;
     private_dir(&part.join("db"))?;
@@ -740,30 +824,34 @@ fn sync_tree(dir: &Path) -> io::Result<()> {
 /// Abbruch an jeder Stelle einfach noch einmal aufrufen; ohne ausgepackte
 /// Daten passiert nichts.
 pub fn finish_restore(data_dir: &Path) -> io::Result<Option<PathBuf>> {
-    let ready = ready_dir(data_dir);
-    if !ready.exists() {
+    let (ready, aside) = (ready_dir(data_dir), aside_dir(data_dir));
+    if ready.exists() {
+        for sub in ["db", "blobs"] {
+            let (from, to) = (ready.join(sub), data_dir.join(sub));
+            if !from.exists() {
+                continue;
+            }
+            if to.exists() {
+                private_dir(&aside)?;
+                fs::rename(&to, aside.join(sub))?;
+                sync_dir(&aside)?;
+            }
+            fs::rename(&from, &to)?;
+            sync_dir(data_dir)?;
+        }
+        fs::remove_dir(&ready)?;
+        sync_dir(data_dir)?;
+    }
+    if !aside.exists() {
         return Ok(None);
     }
     let old = (token::now()..)
         .map(|t| data_dir.join(format!("before-restore-{}", stamp(t))))
         .find(|p| !p.exists())
         .ok_or_else(|| io::Error::other("kein freier Name"))?;
-    for sub in ["db", "blobs"] {
-        let (from, to) = (ready.join(sub), data_dir.join(sub));
-        if !from.exists() {
-            continue;
-        }
-        if to.exists() {
-            private_dir(&old)?;
-            fs::rename(&to, old.join(sub))?;
-            sync_dir(&old)?;
-        }
-        fs::rename(&from, &to)?;
-        sync_dir(data_dir)?;
-    }
-    fs::remove_dir(&ready)?;
+    fs::rename(&aside, &old)?;
     sync_dir(data_dir)?;
-    Ok(old.exists().then_some(old))
+    Ok(Some(old))
 }
 
 #[cfg(test)]
@@ -919,24 +1007,46 @@ mod tests {
 
     #[tokio::test]
     async fn interrupted_restore_is_finished() {
-        let w = World::new().await;
-        let a = w.put("a", b"x").await;
-        let (file, _) = w.backup(b"").await;
-        let keys = w.db.backup_keys();
-        drop(w.db);
-        let data = w.dir.path();
-        // Abbruch nach dem Auspacken und dem halben Tausch.
-        let ready = ready_dir(data);
-        private_dir(&ready.join("db")).unwrap();
-        private_dir(&ready.join("blobs")).unwrap();
-        unpack(&ready, &file, &keys).unwrap();
-        fs::rename(data.join("db"), data.join("weg")).unwrap();
-        let old = finish_restore(data).unwrap().unwrap();
-        assert!(old.join("blobs").exists() && !old.join("db").exists());
-        assert!(!ready.exists());
-        assert_eq!(finish_restore(data).unwrap(), None);
-        let db = Db::open(data, &master(3)).unwrap();
-        assert!(db.blobs().read_all(&a).await.is_ok());
+        // So viele Schritte des Tauschs sind vor dem Abbruch noch gelungen.
+        for steps in 0..=6 {
+            let w = World::new().await;
+            let a = w.put("a", b"x").await;
+            let (file, _) = w.backup(b"").await;
+            let keys = w.db.backup_keys();
+            drop(w.db);
+            let data = w.dir.path();
+            fs::write(data.join("db/alt"), b"").unwrap();
+            fs::write(data.join("blobs/alt"), b"").unwrap();
+            let (ready, aside) = (ready_dir(data), aside_dir(data));
+            private_dir(&ready.join("db")).unwrap();
+            private_dir(&ready.join("blobs")).unwrap();
+            unpack(&ready, &file, &keys).unwrap();
+            private_dir(&aside).unwrap();
+            let moves = [
+                (data.join("db"), aside.join("db")),
+                (ready.join("db"), data.join("db")),
+                (data.join("blobs"), aside.join("blobs")),
+                (ready.join("blobs"), data.join("blobs")),
+            ];
+            for (from, to) in moves.iter().take(steps) {
+                fs::rename(from, to).unwrap();
+            }
+            if steps >= 5 {
+                fs::remove_dir(&ready).unwrap();
+            }
+            if steps == 6 {
+                // Alles fertig: Es gibt nichts mehr zu tun.
+                fs::rename(&aside, data.join("before-restore-x")).unwrap();
+            }
+            let old = finish_restore(data).unwrap();
+            let old = old.unwrap_or_else(|| data.join("before-restore-x"));
+            assert!(old.join("db/alt").exists(), "Schritt {steps}");
+            assert!(old.join("blobs/alt").exists(), "Schritt {steps}");
+            assert!(!ready.exists() && !aside.exists());
+            assert_eq!(finish_restore(data).unwrap(), None);
+            let db = Db::open(data, &master(3)).unwrap();
+            assert!(db.blobs().read_all(&a).await.is_ok());
+        }
     }
 
     #[tokio::test]
@@ -982,6 +1092,7 @@ mod tests {
         fs::write(at(&a), raw).unwrap();
         let (file, report) = w.backup(b"").await;
         assert_eq!((report.files, report.damaged), (3, 2));
+        assert_eq!(list(w.data()).unwrap()[0].state, Condition::Gaps);
         assert_eq!(check(&w, &file, 3).unwrap(), report);
     }
 
@@ -1042,6 +1153,63 @@ mod tests {
         assert_eq!(list(w.data()).unwrap().len(), KEEP + 1);
     }
 
+    #[tokio::test]
+    async fn damaged_backups_go_first() {
+        let w = World::new().await;
+        private_dir(&dir(w.data())).unwrap();
+        let path = |n: &str| dir(w.data()).join(n);
+        let healthy = |day| format!("knowledgebase-2025010{day}-120000.kbb");
+        // Die beiden ältesten sind heil, die beiden neuesten unbrauchbar.
+        for day in 1..=8 {
+            fs::write(path(&healthy(day)), b"x").unwrap();
+            let state = match day {
+                1 | 2 => Condition::Healthy,
+                3..=6 => Condition::Gaps,
+                _ => Condition::Unusable,
+            };
+            mark(w.data(), &healthy(day), state).unwrap();
+        }
+        let (new, _) = w.backup(b"").await;
+        let all = list(w.data()).unwrap();
+        let left: Vec<_> = all.iter().map(|i| (i.name.as_str(), i.state)).collect();
+        let new = new.file_name().unwrap().to_str().unwrap();
+        assert_eq!(
+            left,
+            [
+                (new, Condition::Healthy),
+                (
+                    "knowledgebase-20250106-120000-mit-luecken.kbb",
+                    Condition::Gaps
+                ),
+                (
+                    "knowledgebase-20250105-120000-mit-luecken.kbb",
+                    Condition::Gaps
+                ),
+                ("knowledgebase-20250102-120000.kbb", Condition::Healthy),
+                ("knowledgebase-20250101-120000.kbb", Condition::Healthy),
+            ]
+        );
+        // Ein Zustand wird nie besser, nur schlechter.
+        mark(w.data(), left[1].0, Condition::Healthy).unwrap();
+        assert!(find(w.data(), left[1].0).is_some());
+        mark(w.data(), left[1].0, Condition::Unusable).unwrap();
+        let worse = "knowledgebase-20250106-120000-unbrauchbar.kbb";
+        assert!(find(w.data(), worse).is_some());
+        // Was eine Prüfung über das Backup sagt.
+        assert_eq!(
+            Condition::of(&Err(BackupError::Damaged)),
+            Condition::Unusable
+        );
+        assert_eq!(
+            Condition::of(&Err(BackupError::NotABackup)),
+            Condition::Unusable
+        );
+        assert_eq!(
+            Condition::of(&Err(BackupError::WrongKey)),
+            Condition::Healthy
+        );
+    }
+
     #[test]
     fn only_own_names() {
         let d = tempfile::tempdir().unwrap();
@@ -1056,6 +1224,8 @@ mod tests {
             "knowledgebase-../../x-031500.kbb",
             "knowledgebase-20261223-031500.kbb/",
             "knowledgebase-2026122-0315000.kbb",
+            "knowledgebase-20261223-031500-x.kbb",
+            "knowledgebase-20261223-031500-mit-luecken-unbrauchbar.kbb",
             "",
         ] {
             assert_eq!(find(d.path(), bad), None, "{bad}");
