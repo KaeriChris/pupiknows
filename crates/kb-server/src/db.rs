@@ -4,7 +4,7 @@ use std::{
     fmt, fs,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -16,7 +16,7 @@ use crate::{
     blobs::{self, BlobStore},
     keys::{MasterKey, Purpose},
     parts::Waiting,
-    quota::Quota,
+    quota::{Custom, Quota},
 };
 
 /// Migrationen in fester Reihenfolge. Version = Position + 1.
@@ -140,7 +140,8 @@ pub struct Db {
     conn: Arc<Mutex<Connection>>,
     blobs: Arc<BlobStore>,
     backup_keys: Arc<backup::Keys>,
-    quota: Quota,
+    base_quota: Quota,
+    custom_quota: Arc<RwLock<Custom>>,
     waiting_parts: Arc<Waiting>,
 }
 
@@ -160,24 +161,49 @@ impl Db {
         }
         migrate(&mut conn, &key, &dir.join("backups"))?;
         let blobs = BlobStore::open(data_dir, master)?;
+        let custom_quota = Custom::load(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             blobs: Arc::new(blobs),
             backup_keys: Arc::new(backup::Keys::new(master)?),
-            quota: Quota::default(),
+            base_quota: Quota::default(),
+            custom_quota: Arc::new(RwLock::new(custom_quota)),
             waiting_parts: Arc::default(),
         })
     }
 
-    /// Setzt das Kontingent je Konto (sonst gilt der Standard).
+    /// Setzt die Vorgabe für das Kontingent je Konto (sonst gilt der Standard).
     pub fn with_quota(mut self, quota: Quota) -> Self {
-        self.quota = quota;
+        self.base_quota = quota;
         self
     }
 
-    /// Kontingent je Konto.
+    /// Kontingent je Konto: aus der Verwaltung, sonst die Vorgabe.
     pub fn quota(&self) -> Quota {
-        self.quota
+        self.custom_quota().over(self.base_quota)
+    }
+
+    /// In der Verwaltung gesetzte Grenzen.
+    pub fn custom_quota(&self) -> Custom {
+        *self
+            .custom_quota
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Speichert die Grenzen aus der Verwaltung; sie gelten sofort.
+    pub async fn set_custom_quota(&self, custom: Custom) -> Result<(), DbError> {
+        let live = self.custom_quota.clone();
+        // Noch unter der DB-Sperre übernehmen: Speichern zwei Admins zugleich,
+        // gilt danach auch wirklich, was in der DB steht.
+        self.call(move |c| {
+            custom.store(c)?;
+            *live
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = custom;
+            Ok(())
+        })
+        .await
     }
 
     /// Nachrichten, deren Anhänge noch nicht abgelegt werden konnten.

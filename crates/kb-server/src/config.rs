@@ -86,7 +86,7 @@ pub struct Config {
     pub tls: TlsMode,
     /// Laufzeiten der Sitzungen.
     pub session: Lifetime,
-    /// Kontingent je Konto.
+    /// Vorgabe für das Kontingent je Konto; die Verwaltung kann es ändern.
     pub quota: Quota,
 }
 
@@ -255,11 +255,11 @@ impl Config {
         };
 
         let quota = Quota::new(
-            bounded(src, "KB_QUOTA_GB", 1..=100_000, Quota::DEFAULT_GB)?,
+            bounded(src, "KB_QUOTA_GB", Quota::GB_RANGE, Quota::DEFAULT_GB)?,
             bounded(
                 src,
                 "KB_QUOTA_ENTRIES",
-                1..=10_000_000,
+                Quota::ENTRIES_RANGE,
                 Quota::DEFAULT_ENTRIES,
             )?,
         );

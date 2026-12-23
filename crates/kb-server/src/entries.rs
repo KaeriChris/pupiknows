@@ -589,8 +589,11 @@ pub async fn store_file(
     let blobs = db.blobs();
     let guard = blobs.lock().await;
     let (stored, created) = blobs.finish(&guard, pending).await?;
+    // Nicht die Grenze von oben: Ein Upload dauert bis zu 30 Minuten, inzwischen
+    // kann ein Admin sie geändert haben.
+    let live = db.clone();
     let res = db
-        .call(move |c| insert_file(c, user, &f, &stored, quota))
+        .call(move |c| insert_file(c, user, &f, &stored, live.quota()))
         .await;
     if created && !matches!(res, Ok(Ok(_))) {
         // Rechte inzwischen entzogen oder DB-Fehler: die eben abgelegte Datei
@@ -1854,6 +1857,36 @@ mod tests {
             .unwrap()
             .unwrap();
         put(w.anna, w.shared, b"654321").await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn lowered_quota_stops_a_running_upload() {
+        use tokio::io::AsyncWriteExt;
+
+        let (_d, db) = setup();
+        let w = world(&db).await;
+        // Puffer von einem Byte: Sind zwei geschrieben, liest der Upload schon.
+        let (mut tx, rx) = tokio::io::duplex(1);
+        let upload = {
+            let db = db.clone();
+            tokio::spawn(
+                async move { store_file(&db, w.anna, file(w.shared, "neu"), rx, 100).await },
+            )
+        };
+        tx.write_all(b"ab").await.unwrap();
+        db.call(move |c| Ok(crate::notes::create(c, w.anna, w.shared, "Plan", "x")?.unwrap()))
+            .await
+            .unwrap();
+        db.set_custom_quota(quota::Custom {
+            gb: None,
+            entries: Some(1),
+        })
+        .await
+        .unwrap();
+        drop(tx);
+        let r = upload.await.unwrap();
+        assert!(matches!(r, Err(StoreError::Full(Full::Entries))));
+        assert!(db.blobs().names_on_disk().await.unwrap().is_empty());
     }
 
     #[tokio::test]
