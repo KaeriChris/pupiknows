@@ -4,7 +4,9 @@
 //! Ein gekapertes Admin-Konto kann so nicht alles überschreiben.
 
 use std::{
-    io::{self, BufRead, IsTerminal},
+    fs::File,
+    io::{self, IsTerminal, Read, Write},
+    os::fd::AsFd,
     path::Path,
     process::ExitCode,
 };
@@ -23,13 +25,13 @@ use crate::{
 /// Führt den Befehl aus.
 pub fn run(config: &Config, file: Option<&Path>) -> ExitCode {
     let Some(file) = file else {
-        tracing::error!("Aufruf: knowledgebase restore <Backup-Datei>");
+        say("Aufruf: knowledgebase restore <Backup-Datei>");
         return ExitCode::FAILURE;
     };
     match restore(config, file) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!("Einspielen nicht möglich: {e}");
+            say(&format!("Einspielen nicht möglich: {e}"));
             ExitCode::FAILURE
         }
     }
@@ -65,55 +67,73 @@ fn restore(config: &Config, file: &Path) -> Result<(), String> {
         }
     };
     let keys = Keys::new(&master).map_err(|e| e.to_string())?;
-    tracing::info!("Backup wird geprüft und ausgepackt; das kann dauern");
+    say("Backup wird geprüft und ausgepackt; das kann dauern.");
     let (report, old) =
         backup::restore(&config.data_dir, file, &keys).map_err(|e| e.to_string())?;
     if report.damaged > 0 {
-        tracing::warn!(
-            anzahl = report.damaged,
-            "Einige Dateien fehlten schon beim Sichern oder waren beschädigt"
-        );
+        say(&format!(
+            "Achtung: {} von {} Dateien fehlten schon beim Sichern oder waren beschädigt.",
+            report.damaged, report.files
+        ));
     }
     if let Some(old) = old {
-        tracing::info!(
-            ordner = %old.display(),
-            "Die bisherigen Daten sind aufgehoben. Den Ordner löschen, wenn alles stimmt"
-        );
+        say(&format!(
+            "Die bisherigen Daten liegen in {}. Den Ordner löschen, wenn alles stimmt.",
+            old.display()
+        ));
     }
-    tracing::info!(
-        dateien = report.files,
-        "Backup eingespielt. Die App kann wieder starten; alle melden sich neu an"
-    );
+    say(&format!(
+        "Backup eingespielt, Dateien: {}. Die App kann wieder starten; alle melden sich neu an.",
+        report.files
+    ));
     Ok(())
 }
 
+/// Schreibt eine Meldung immer auf die Fehlerausgabe, egal wie `KB_LOG` steht:
+/// Der Befehl läuft im Terminal, sein Ergebnis gehört nicht ins Protokoll.
+fn say(text: &str) {
+    // Ist die Ausgabe geschlossen, liest auch niemand mit.
+    let _ = writeln!(io::stderr(), "{text}");
+}
+
 /// Liest die Passphrase von der Eingabe; im Terminal ohne sie anzuzeigen.
+/// Bewusst am Puffer von `io::stdin()` vorbei: Dort bliebe sie bis zum Ende des
+/// Prozesses im Speicher.
 fn read_passphrase() -> io::Result<Zeroizing<String>> {
-    let stdin = io::stdin();
+    let stdin = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     if !stdin.is_terminal() {
-        return read_line(stdin.lock());
+        say("Passphrase wird von der Standardeingabe gelesen.");
+        return read_line(stdin);
     }
-    tracing::info!("Passphrase eingeben (sie wird nicht angezeigt), dann Enter");
+    say("Passphrase eingeben (sie wird nicht angezeigt), dann Enter:");
     let before = termios::tcgetattr(&stdin)?;
     let mut quiet = before.clone();
     quiet.local_modes.remove(LocalModes::ECHO);
     termios::tcsetattr(&stdin, OptionalActions::Flush, &quiet)?;
-    let line = read_line(stdin.lock());
-    termios::tcsetattr(&stdin, OptionalActions::Now, &before)?;
+    let line = read_line(&stdin);
+    // Verwirft den Rest einer zu langen Zeile, sonst landet er in der Shell.
+    termios::tcsetattr(&stdin, OptionalActions::Flush, &before)?;
     line
 }
 
-/// Eine Zeile ohne Zeilenende, höchstens so lang wie eine Passphrase.
-fn read_line(from: impl BufRead) -> io::Result<Zeroizing<String>> {
+/// Eine Zeile ohne Zeilenende, höchstens so lang wie eine Passphrase. Liest
+/// einzeln, damit nichts in einem Puffer zurückbleibt.
+fn read_line(mut from: impl Read) -> io::Result<Zeroizing<String>> {
     // Einmal reserviert, damit keine Kopien im Speicher zurückbleiben.
     let mut line = Zeroizing::new(Vec::with_capacity(password::MAX_BYTES));
-    for b in from.bytes() {
-        match b? {
-            b'\n' => break,
+    let mut byte = Zeroizing::new([0u8; 1]);
+    loop {
+        match from.read_exact(byte.as_mut_slice()) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e),
+        }
+        match *byte {
+            [b'\n'] => break,
             _ if line.len() == password::MAX_BYTES => {
                 return Err(io::Error::other("Passphrase zu lang"));
             }
-            b => line.push(b),
+            [b] => line.push(b),
         }
     }
     let text = std::str::from_utf8(&line)

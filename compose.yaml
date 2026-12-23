@@ -19,6 +19,7 @@
 #   KB_SUBTITLE=Familienwissen
 #   KB_ALLOWED_NETWORKS=10.8.0.0/24   # z. B. VPN-Netz, falls nicht privat
 #   KB_TRUSTED_HOSTS=kb.home.arpa
+# Alle Einstellungen: docs/betrieb.md, „Konfiguration“.
 #
 # Erster Start: Einmal-Code für die Einrichtung steht im Log:
 #   docker compose logs knowledgebase | grep Einrichtungs-Code
@@ -46,6 +47,8 @@ services:
     pids_limit: 256
     mem_limit: 1g
     cpus: 2
+    # Laufende Downloads dürfen zu Ende gehen; Docker wartet sonst nur 10 Sekunden.
+    stop_grace_period: 30s
     ulimits:
       nofile: { soft: 4096, hard: 4096 }
     ports:
@@ -56,6 +59,11 @@ services:
       KB_TRUSTED_HOSTS: ${KB_TRUSTED_HOSTS:-}
       KB_TRUSTED_PROXIES: ${KB_TRUSTED_PROXIES:-}
       KB_TRUST_GATEWAY: ${KB_TRUST_GATEWAY:-false}
+      KB_TLS: ${KB_TLS:-self-signed}
+      KB_TLS_CERT_FILE: ${KB_TLS_CERT_FILE:-}
+      KB_TLS_KEY_FILE: ${KB_TLS_KEY_FILE:-}
+      KB_KEY_MODE: ${KB_KEY_MODE:-file}
+      KB_MAX_CONNECTIONS: ${KB_MAX_CONNECTIONS:-256}
       KB_SESSION_IDLE_HOURS: ${KB_SESSION_IDLE_HOURS:-12}
       KB_SESSION_MAX_DAYS: ${KB_SESSION_MAX_DAYS:-14}
       KB_QUOTA_GB: ${KB_QUOTA_GB:-10}

@@ -5,17 +5,21 @@ Dieses Dokument wächst mit der App. Die vollständige Anleitung für Installati
 ## Schnellstart
 
 ```sh
-cp compose.yaml /opt/knowledgebase/ && cd /opt/knowledgebase
-# Hauptschlüssel anlegen (siehe „Schlüssel“)
+sudo install -d -o "$USER" /opt/knowledgebase
+git clone https://github.com/KaeriChris/pupiknows.git /opt/knowledgebase
+cd /opt/knowledgebase
+# Hauptschlüssel anlegen (siehe „Schlüssel und Datenbank“)
 install -d -m 0700 secrets
-head -c 32 /dev/urandom | base64 > secrets/kb_master_key
+(umask 077 && head -c 32 /dev/urandom | base64 > secrets/kb_master_key)
 sudo chown 10001:10001 secrets/kb_master_key && sudo chmod 0400 secrets/kb_master_key
 # .env anlegen (siehe Kommentare in compose.yaml), mindestens:
 echo "KB_BIND_ADDRESS=192.168.1.10" > .env   # Pflicht: Adresse des Hosts im Heimnetz
-docker compose up -d --build   # oder fertiges Image, siehe „Versionen und Releases“
+docker compose up -d --build   # der erste Bau dauert einige Minuten
 # Einmal-Code für die Einrichtung aus dem Log holen, dann https://<Adresse>:8080/ öffnen
 docker compose logs knowledgebase | grep Einrichtungs-Code
 ```
+
+Mit einem veröffentlichten Image (siehe „Versionen und Releases“) braucht es weder den Quellcode noch den Bau: Statt des Klons reicht `compose.yaml` in `/opt/knowledgebase`, dazu `KB_IMAGE=…` in `.env`. Gestartet wird dann mit `docker compose up -d --no-build`.
 
 ## Mini-Demo zum Ausprobieren
 
@@ -41,7 +45,7 @@ Beenden mit Strg+C. Alles wieder löschen (Volume mit Schlüssel und Daten): `do
 
 ## Konfiguration
 
-Alle Einstellungen kommen aus Umgebungsvariablen. Ungültige Werte verhindern den Start (die App rät nie).
+Alle Einstellungen kommen aus Umgebungsvariablen. Ungültige Werte verhindern den Start (die App rät nie). Mit `compose.yaml` kommen sie in die `.env` daneben; `KB_LISTEN`, `KB_DATA_DIR` und `KB_MASTER_KEY_FILE` sind dort fest und lassen sich so nicht ändern.
 
 | Variable | Standard | Bedeutung |
 | --- | --- | --- |
@@ -152,7 +156,7 @@ Gelesen werden TXT (auch `.md`, `.csv`, `.log`, `.yaml`, `.xml` und ähnliche), 
 - **Outlook-Nachrichten:** eigener, schmaler Leser nach MS-OXMSG. Gelesen werden nur Betreff, Absender, Empfänger (An, Cc), Sendezeit (UTC) und der Text; Kopfzeilen bleiben einzeilig. Fehlt der Klartext, wird der Text aus dem HTML-Teil gewonnen (eigener Leser: Tags, Skripte und Stile fallen weg, nichts wird nachgeladen), sonst aus dem komprimierten RTF (entpackt bis 32 MB, nur Text, Bilder und Objekte fallen weg). Weitergeleitete Nachrichten werden nicht gelesen. Mit Haken **top secret** wird auch eine Nachricht nie gelesen, nur heruntergeladen.
 - **Anhänge von Outlook-Nachrichten:** Datei-Anhänge löst der Hilfsprozess aus der Nachricht und legt jeden als eigenen Eintrag im selben Bereich und Ordner ab (Dokumentart, Datum und Einordnung wie die Nachricht). Die Nachricht zeigt eine Karte „Anhänge“, jeder Anhang verweist mit „Anhang von“ zurück. Der Name kommt aus der Nachricht, nur der letzte Pfadteil, ohne versteckte Zeichen, höchstens 200 Zeichen; der Typ wird wie beim Hochladen am Inhalt erkannt. Grenzen: höchstens 64 Anhänge und 64 MB zusammen je Nachricht, nur eine Ebene (Anhänge in Anhängen werden nicht weiter zerlegt), gleiche Dateien nur einmal. Eingebettete Nachrichten und OLE-Objekte werden übersprungen. Bei **top secret** wird nichts gelöst. Gelöste Anhänge bleiben eigene Einträge, auch wenn die Nachricht später gelöscht wird.
 - **Grenzen:** höchstens 4 MB Text je Datei, bei `.msg` je Kopffeld 64 KB, JSON bis 128 Ebenen tief, Steuerzeichen werden zu Leerzeichen. Es gelten die Grenzen des Hilfsprozesses (Speicher, CPU-Zeit, 30 Sekunden, kein Netz, Seccomp).
-- **Speicher:** Nur mit Inhaltssuche. Der Text liegt in der verschlüsselten DB und gehört zur Datei, nicht zum Eintrag. Kaputte, verschlüsselte oder eingescannte PDFs (ohne Textebene) werden als „kein Text“ vermerkt. Texterkennung in Bildern (OCR) ist für Phase 2 geplant.
+- **Speicher:** Nur mit Inhaltssuche. Der Text liegt in der verschlüsselten DB und gehört zur Datei, nicht zum Eintrag. Kaputte, verschlüsselte oder eingescannte PDFs (ohne Textebene) werden als „kein Text“ vermerkt. Texterkennung in Bildern (OCR) ist geplant.
 
 ## Regeln (Sortieren und Taggen)
 
@@ -245,6 +249,7 @@ Mit `KB_KEY_MODE=passphrase` gibt es keine Schlüsseldatei. Die Passphrase (mind
 - **Passphrase verloren = Daten verloren.** `/data/db/vault` gehört zur Sicherung, ist ohne Passphrase aber wertlos.
 - Fehlversuche beim Entsperren bremsen für alle (die Passphrase ist für alle gleich), damit niemand sie per Raten findet.
 - Den Modus wechseln geht nur vor der Einrichtung.
+- `compose.yaml` erwartet die Datei `secrets/kb_master_key` trotzdem. Statt eines Schlüssels genügt eine leere Datei: `install -d -m 0700 secrets && touch secrets/kb_master_key`.
 
 ## Netz: wer darf rein
 
@@ -294,7 +299,17 @@ In einer Testumgebung mit simuliertem Heimnetz-Client (`192.168.77.2`) und Inter
 
 - **Standard:** Die App spricht selbst HTTPS, nur TLS 1.3 (Mozilla-Profil „Modern“), mit hybridem Post-Quanten-Schlüsseltausch (X25519MLKEM768), HTTP/2 und HSTS. Unverschlüsseltes HTTP auf dem Port wird nicht beantwortet.
 - Beim ersten Start erzeugt sie ein **selbst signiertes Zertifikat** (ECDSA P-256, 397 Tage, Erneuerung 30 Tage vor Ablauf) unter `/data/tls/`. Der SHA-256-Fingerabdruck steht im Log (`docker compose logs | grep Fingerabdruck`). Beim ersten Aufruf warnt der Browser; dann den Fingerabdruck im Zertifikatsdialog mit dem Log vergleichen. Eingetragene `KB_TRUSTED_HOSTS` landen im Zertifikat. Neu erzeugen: `/data/tls/` löschen und neu starten.
-- **Eigenes Zertifikat** (z. B. von einer eigenen CA): `KB_TLS=files` mit `KB_TLS_CERT_FILE` und `KB_TLS_KEY_FILE`, z. B. als weitere Docker-Secrets.
+- **Eigenes Zertifikat** (z. B. von einer eigenen CA): `KB_TLS=files` mit `KB_TLS_CERT_FILE` und `KB_TLS_KEY_FILE`, den Pfaden **im Container**. Der private Schlüssel darf nur für den Benutzer `10001` lesbar sein, sonst startet die App nicht (`sudo chown 10001:10001 secrets/tls.key && sudo chmod 0400 secrets/tls.key`); das Zertifikat muss er lesen können. Beide einbinden, z. B. mit einer `compose.override.yaml` neben `compose.yaml`:
+
+  ```yaml
+  services:
+    knowledgebase:
+      volumes:
+        - ./secrets/tls.crt:/run/tls/tls.crt:ro
+        - ./secrets/tls.key:/run/tls/tls.key:ro
+  ```
+
+  Dazu in `.env`: `KB_TLS_CERT_FILE=/run/tls/tls.crt` und `KB_TLS_KEY_FILE=/run/tls/tls.key`.
 - **Hinter Reverse Proxy:** `KB_TLS=off` ist nur zusammen mit `KB_TRUSTED_PROXIES` erlaubt. Dann nimmt die App direkte Verbindungen nur noch vom Proxy (und von sich selbst für den Healthcheck) an, damit nie Klartext durchs Heimnetz geht.
 
 ## Versionen und Releases
@@ -338,9 +353,9 @@ Der Ablauf prüft alles wie die CI, lädt genau das geprüfte Image hoch und leg
 Unter **Verwaltung → Backup** (nur Admins):
 
 - **Backup erstellen** schreibt die ganze Datenbank und alle Dateien in **eine** Datei `/data/backups/knowledgebase-JJJJMMTT-HHMMSS.kbb` (Zeit in UTC). Die App läuft weiter. Das Backup hat einen festen Stand: Was währenddessen dazukommt, fehlt darin; was gelöscht wird, ist noch drin. Danach wird es vollständig geprüft und erst dann in die Liste gelegt.
-- **Prüfen** liest ein Backup noch einmal ganz: Prüfsumme über alles, jede Seite der Datenbank, jede Datei entschlüsselt und mit der Datenbank verglichen. Waren Dateien schon beim Sichern beschädigt oder weg, nennt die App die Anzahl; das Backup bleibt brauchbar.
+- **Prüfen** liest ein Backup noch einmal ganz: Prüfsumme über alles, jede Seite der Datenbank, jede Datei entschlüsselt und mit der Datenbank verglichen. Waren Dateien schon beim Sichern beschädigt oder weg, nennt die App die Anzahl; das Backup bleibt brauchbar. So ein Backup trägt `-mit-luecken` im Namen. Ist die Backup-Datei selbst beschädigt, heißt sie nach dem Prüfen `-unbrauchbar` und lässt sich nicht einspielen.
 - **Herunterladen** und woanders aufbewahren. Backups auf demselben Volume helfen nicht, wenn die Platte ausfällt.
-- Es läuft immer nur ein Auftrag. Die letzten **5** Backups bleiben, ältere löscht die App nach einem neuen. Ausnahme: Hat das neue Lücken (siehe „Prüfen“), löscht sie nichts, denn ältere enthalten vielleicht noch heile Fassungen. Zeitgesteuert gibt es sie noch nicht.
+- Es läuft immer nur ein Auftrag. Nach einem neuen, heilen Backup bleiben insgesamt **5**: Zuerst löscht die App unbrauchbare, dann die mit Lücken, dann die ältesten. Hat das neue selbst Lücken (siehe „Prüfen“), löscht sie nichts, denn ältere enthalten vielleicht noch heile Fassungen. Zeitgesteuert gibt es sie noch nicht.
 - **Platz:** Jedes Backup ist etwa so groß wie Datenbank und Dateien zusammen. Reicht der Platz nicht (256 MB müssen für den Betrieb frei bleiben), beginnt es nicht.
 
 **Was drin ist:** Datenbank (Konten, Bereiche, Einträge, Notizen, Suchindex, Einstellungen, Logo), alle Dateien und im Tresor-Modus die Tresor-Datei (Salz). **Nicht drin:** der Hauptschlüssel, `secrets/`, `.env`, das TLS-Zertifikat und die zusätzlichen Netze und Hostnamen aus `/data/settings/access`. Diese gesondert sichern oder nach dem Einspielen neu eintragen.

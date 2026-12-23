@@ -475,9 +475,9 @@ mod tests {
             assert_eq!(restore(c, anna, id, 1, 1)?, Ok(Saved::Conflict));
             assert_eq!(restore(c, anna, id, 2, 1)?, Ok(Saved::Done));
             assert_eq!(restore(c, anna, id, 3, 9)?, Err(Denied::NotFound));
-            // Auch der Titel über die Eintragsseite zählt.
-            entries::rename(c, bob, id, "Plan B")?.unwrap();
-            entries::rename(c, bob, id, "Plan B")?.unwrap();
+            // Auch ein neuer Titel zählt, aber nur auf diesem Weg.
+            assert_eq!(entries::rename(c, bob, id, "X")?, Err(Denied::NotFound));
+            assert_eq!(update(c, bob, id, 3, "Plan B", "eins")?, Ok(Saved::Done));
             let h: Vec<_> = history(c, id)?
                 .into_iter()
                 .map(|v| (v.number, v.title, v.author, v.restored_from))

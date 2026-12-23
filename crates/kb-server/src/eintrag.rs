@@ -355,7 +355,7 @@ fn load_place(c: &rusqlite::Connection, e: &Entry) -> Result<Place, DbError> {
 async fn load(db: &crate::db::Db, user: i64, id: i64) -> Result<Result<Loaded, Denied>, DbError> {
     db.call(move |c| {
         let entry = match entries::get(c, user, id, Role::Read)? {
-            // Notizen, Karten und Mails haben eigene Seiten (Threads D bis F).
+            // Notizen haben eigene Seiten; weitere Arten gibt es noch nicht.
             Ok(e) if e.kind == Kind::File => e,
             Ok(_) => return Ok(Err(Denied::NotFound)),
             Err(d) => return Ok(Err(d)),

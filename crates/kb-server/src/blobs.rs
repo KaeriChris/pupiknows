@@ -319,7 +319,7 @@ impl BlobStore {
             index = index.checked_add(1).ok_or(BlobError::TooLarge)?;
             current = next;
         }
-        out.sync_all().await?;
+        persist(out).await?;
         Ok(Pending {
             tmp: tmp.to_owned(),
             sha256: hasher.finalize().into(),
@@ -555,6 +555,13 @@ impl<R: Read> Reader<R> {
     }
 }
 
+/// Schreibt alles bis auf den Datenträger. tokio schreibt im Hintergrund, und
+/// `sync_all` verschweigt einen Fehler des letzten Blocks; erst `flush` meldet ihn.
+async fn persist(mut out: tokio::fs::File) -> std::io::Result<()> {
+    out.flush().await?;
+    out.sync_all().await
+}
+
 /// Liegt die Datei vollständig und unversehrt vor?
 fn verify_file(cipher: &XChaCha20Poly1305, path: &Path, s: &Stored) -> bool {
     Reader::open(path, cipher.clone())
@@ -648,6 +655,19 @@ mod tests {
         assert_ne!(other.name_for(&a.sha256), a.name);
         // Temporärer Ordner ist leer.
         assert_eq!(std::fs::read_dir(s.dir.join("tmp")).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_failed_last_write_is_noticed() {
+        // Nimmt jedes Schreiben an und meldet dann „kein Platz“.
+        let mut out = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .await
+            .unwrap();
+        out.write_all(b"letzter Block").await.unwrap();
+        let e = persist(out).await.unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::StorageFull);
     }
 
     #[tokio::test]
