@@ -17,11 +17,12 @@ use axum::{
 use tower_http::timeout::TimeoutLayer;
 
 use crate::{
-    ablage, ablage_admin, access, account, admin, admin_backup, assets, auth, bereiche,
+    ablage, ablage_admin, access, account, admin, admin_backup, assets, auth, bereiche, boardseite,
     config::{Config, TlsMode},
     eintrag,
     extract::Extractor,
     headers::{HeaderPolicy, security_headers},
+    karte,
     net::{AccessPolicy, SharedPolicy, Verdict},
     notiz, notiz_verlauf, ordner, pages, regel_konflikte, regeln, setup,
     store::{Phase, Store},
@@ -90,6 +91,8 @@ pub struct ClientIp(pub IpAddr);
 const FORM_LIMIT: usize = 64 * 1024;
 /// Notizen: 200 000 Zeichen zu je höchstens 4 Byte, URL-kodiert bis zu dreifach.
 const NOTE_LIMIT: usize = 3 * 1024 * 1024;
+/// Karten: 20 000 Zeichen Beschreibung, gerechnet wie bei Notizen.
+const CARD_LIMIT: usize = 320 * 1024;
 /// Höchstgröße eines Bild-Uploads samt Formular-Rahmen.
 const UPLOAD_LIMIT: usize = upload::MAX_UPLOAD + 64 * 1024;
 
@@ -213,6 +216,33 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/notiz/{id}/version/{number}/loeschen",
             post(notiz_verlauf::delete),
         )
+        .route(
+            "/board/neu",
+            get(boardseite::new_page).post(boardseite::create),
+        )
+        .route("/board/{id}", get(boardseite::page))
+        .route("/board/{id}/name", post(boardseite::rename))
+        .route("/board/{id}/loeschen", post(boardseite::delete))
+        .route("/board/{id}/listen", post(boardseite::add_list))
+        .route("/liste/{id}/name", post(boardseite::rename_list))
+        .route("/liste/{id}/verschieben", post(boardseite::move_list))
+        .route("/liste/{id}/loeschen", post(boardseite::delete_list))
+        .route("/liste/{id}/karten", post(boardseite::add_card))
+        .route(
+            "/karte/{id}",
+            get(karte::page).merge(post(karte::save).layer(DefaultBodyLimit::max(CARD_LIMIT))),
+        )
+        .route("/karte/{id}/termin", post(karte::due))
+        .route("/karte/{id}/erledigt", post(karte::set_done))
+        .route("/karte/{id}/verschieben", post(karte::move_to))
+        .route("/karte/{id}/zustaendig", post(karte::assign))
+        .route("/karte/{id}/checkliste", post(karte::add_check))
+        .route("/karte/{id}/checkliste/{check}", post(karte::set_check))
+        .route(
+            "/karte/{id}/checkliste/{check}/loeschen",
+            post(karte::delete_check),
+        )
+        .route("/karte/{id}/loeschen", post(karte::delete))
         .route("/static/{hash}/{name}", get(assets::serve))
         .route("/healthz", get(health))
         .route("/anmelden", get(auth::login_page).post(auth::login_submit))

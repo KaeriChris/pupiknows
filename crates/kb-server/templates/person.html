@@ -1,0 +1,3 @@
+{#- Kleines Profilbild ohne Namen. Erwartet: p (cards::Person). -#}
+{%- if let Some(av) = p.avatar %}<img class="avatar sm" src="/bild/profil/{{ p.id }}?v={{ av }}" alt="">
+{%- else %}<span class="avatar sm placeholder" aria-hidden="true">{{ p.initial() }}</span>{% endif -%}

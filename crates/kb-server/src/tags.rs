@@ -1,4 +1,4 @@
-//! Tags für alle Einträge: Dateien und Notizen.
+//! Tags für alle Einträge: Dateien, Notizen und Karten.
 //!
 //! Ein Tag ist ein kurzer Text am Eintrag. Es gibt keine gemeinsame Tag-Liste:
 //! Vorschläge und Übersichten zeigen nur Tags von Einträgen, die das Konto

@@ -1,7 +1,8 @@
 //! Kontingent je Konto (ASVS 5.2.4), damit niemand allein den Speicher füllt.
 //!
 //! Gezählt wird, was ein Konto angelegt hat, in allen Bereichen: Dateien mit
-//! ihrer Größe, dazu jede gespeicherte Fassung einer Notiz. Gleiche Dateien
+//! ihrer Größe, jede gespeicherte Fassung einer Notiz, dazu Karten mit
+//! Beschreibung und Checkliste. Gleiche Dateien
 //! zählen bei jedem Eintrag voll, obwohl sie nur einmal auf der Platte liegen:
 //! Sonst verriete der Verbrauch, ob eine Datei anderswo schon vorhanden ist.
 //! Bereiche, in denen das Konto nicht mehr schreiben darf, zählen nicht mit:
@@ -23,7 +24,7 @@ const GIB: u64 = 1024 * 1024 * 1024;
 pub struct Quota {
     /// Höchstens so viele Byte.
     pub bytes: u64,
-    /// Höchstens so viele Einträge (Dateien und Notizen).
+    /// Höchstens so viele Einträge (Dateien, Notizen und Karten).
     pub entries: u64,
 }
 
@@ -168,6 +169,24 @@ fn notes_sql() -> String {
     )
 }
 
+/// Größe aller Beschreibungen, die ein Konto zuletzt gespeichert hat.
+fn cards_sql() -> String {
+    format!(
+        "SELECT coalesce(sum(octet_length(k.body)), 0) FROM cards k \
+         JOIN entries e ON e.id = k.entry_id \
+         WHERE k.body_by = ?1 AND e.space_id IN ({WRITABLE_IDS_SQL})"
+    )
+}
+
+/// Größe aller Punkte in Checklisten, die ein Konto angelegt hat.
+fn checks_sql() -> String {
+    format!(
+        "SELECT coalesce(sum(octet_length(k.text)), 0) FROM card_checks k \
+         JOIN entries e ON e.id = k.card_id \
+         WHERE k.created_by = ?1 AND e.space_id IN ({WRITABLE_IDS_SQL})"
+    )
+}
+
 /// Verbrauch eines Kontos.
 pub fn usage(c: &Connection, user: i64) -> Result<Usage, DbError> {
     let (entries, files): (i64, i64) = c.query_row(
@@ -179,9 +198,13 @@ pub fn usage(c: &Connection, user: i64) -> Result<Usage, DbError> {
         [user],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let notes: i64 = c.query_row(&notes_sql(), [user], |r| r.get(0))?;
+    let mut bytes = files.unsigned_abs();
+    for sql in [notes_sql(), cards_sql(), checks_sql()] {
+        let text: i64 = c.query_row(&sql, [user], |r| r.get(0))?;
+        bytes = bytes.saturating_add(text.unsigned_abs());
+    }
     Ok(Usage {
-        bytes: files.unsigned_abs().saturating_add(notes.unsigned_abs()),
+        bytes,
         entries: entries.unsigned_abs(),
     })
 }
@@ -310,21 +333,27 @@ mod tests {
     /// Läuft bei jedem Speichern, während die Datenbank gesperrt ist: Die Texte
     /// dürfen dafür nicht gelesen werden.
     #[tokio::test]
-    async fn note_sizes_come_from_the_index() {
+    async fn text_sizes_come_from_the_index() {
         let dir = tempfile::tempdir().unwrap();
         let db = Db::open(dir.path(), &MasterKey::from_derived(&[3; 32])).unwrap();
-        let plan = db
-            .call(|c| {
-                let mut q = c.prepare(&format!("EXPLAIN QUERY PLAN {}", notes_sql()))?;
-                let rows = q.query_map([1], |r| r.get::<_, String>(3))?;
-                Ok(rows.collect::<Result<Vec<_>, _>>()?)
-            })
-            .await
-            .unwrap();
-        assert!(
-            plan.iter()
-                .any(|l| l.contains("COVERING INDEX note_versions_by_user")),
-            "{plan:?}"
-        );
+        for (sql, index) in [
+            (notes_sql(), "note_versions_by_user"),
+            (cards_sql(), "cards_by_user"),
+            (checks_sql(), "card_checks_by_user"),
+        ] {
+            let plan = db
+                .call(move |c| {
+                    let mut q = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                    let rows = q.query_map([1], |r| r.get::<_, String>(3))?;
+                    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+                })
+                .await
+                .unwrap();
+            assert!(
+                plan.iter()
+                    .any(|l| l.contains(&format!("COVERING INDEX {index}"))),
+                "{plan:?}"
+            );
+        }
     }
 }

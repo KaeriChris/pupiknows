@@ -513,13 +513,17 @@ pub async fn page(
     Path(id): Path<i64>,
     Query(q): Query<Notice>,
 ) -> Response {
-    // Notizen haben eine eigene Seite.
+    // Notizen und Karten haben eigene Seiten.
     if let Some(db) = state.store.db() {
         let uid = current.user.id;
         if let Ok(Ok(e)) = db.call(move |c| entries::get(c, uid, id, Role::Read)).await
-            && e.kind == Kind::Note
+            && let Some(path) = match e.kind {
+                Kind::Note => Some("notiz"),
+                Kind::Card => Some("karte"),
+                Kind::File | Kind::Mail => None,
+            }
         {
-            return Redirect::to(&format!("/notiz/{id}")).into_response();
+            return Redirect::to(&format!("/{path}/{id}")).into_response();
         }
     }
     show(

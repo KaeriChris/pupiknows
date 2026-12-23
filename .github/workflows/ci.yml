@@ -178,3 +178,20 @@ jobs:
         run: |
           docker logs kb || true
           docker logs knowledgebase-demo-demo-1 || true
+
+  # Sammelprüfung für die Regel auf `main`: nur grün, wenn alle Jobs bestanden
+  # sind. `always()`, denn einen übersprungenen Job wertet GitHub als bestanden.
+  # Neue Jobs hier in `needs` eintragen.
+  build-and-test:
+    name: build-and-test
+    if: always()
+    needs: [sha256, rust, deny, audit, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Alle Prüfungen bestanden
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do test "$r" = success; done

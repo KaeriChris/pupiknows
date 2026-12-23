@@ -47,10 +47,10 @@ fn denied(state: &AppState, current: &Current, d: Denied) -> Response {
 
 /// Seite eines Eintrags nach einer Tag-Änderung.
 fn back(kind: Kind, id: i64) -> Response {
-    let path = if kind == Kind::Note {
-        "notiz"
-    } else {
-        "eintrag"
+    let path = match kind {
+        Kind::Note => "notiz",
+        Kind::Card => "karte",
+        Kind::File | Kind::Mail => "eintrag",
     };
     Redirect::to(&format!("/{path}/{id}?ok=tags")).into_response()
 }

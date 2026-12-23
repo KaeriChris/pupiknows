@@ -29,6 +29,27 @@
   {%- endif %}
 </section>
 
+{%- if can_write() || !boards.is_empty() %}
+<section class="card">
+  <h2>Boards</h2>
+  {%- if boards.is_empty() %}
+  <div class="empty" role="status">Noch keine Boards.</div>
+  {%- else %}
+  <table class="table">
+    <thead><tr><th>Board</th><th>Offene Karten</th></tr></thead>
+    <tbody>
+    {%- for b in boards %}
+      <tr><td class="wrap"><a href="/board/{{ b.id }}">{{ b.title }}</a></td><td>{{ b.open }}</td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+  {%- if can_write() %}
+  <p class="button-row"><a class="btn-quiet" href="/board/neu?bereich={{ space.id }}">Neues Board</a></p>
+  {%- endif %}
+</section>
+{%- endif %}
+
 {%- if !space.is_private() %}
 <section class="card">
   <h2>Mitglieder</h2>
@@ -97,7 +118,7 @@
   </form>
   <form method="post" action="/bereiche/{{ space.id }}/loeschen" class="stack narrow-form danger-zone">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label class="check"><input type="checkbox" name="confirm" value="yes" required> Wirklich löschen (alle Mitgliedschaften gehen verloren)</label>
+    <label class="check"><input type="checkbox" name="confirm" value="yes" required> Wirklich löschen, mit allen Dateien, Notizen, Boards, Karten und Mitgliedschaften</label>
     <button type="submit" class="btn-danger">Bereich löschen</button>
   </form>
 </section>

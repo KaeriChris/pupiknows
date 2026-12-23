@@ -1,8 +1,8 @@
 # Knowledgebase
 
-Selbst gehosteter Wissensspeicher in einem Container: Notizen, Ablage für Dateien und Screenshots, Suche. Komplett offline, mehrere Benutzer, Web-Oberfläche, auf Debian 13.
+Selbst gehosteter Wissensspeicher in einem Container: Notizen, Boards, Ablage für Dateien und Screenshots, Suche. Komplett offline, mehrere Benutzer, Web-Oberfläche, auf Debian 13.
 
-> Status: Beta. Fertig sind Benutzer, Bereiche, Dateiablage mit Ordnern, Regeln zum Sortieren, Tags, Notizen mit Versionen, Suche und Backup. Links zwischen Notizen und Projekt-Boards folgen.
+> Status: Beta. Fertig sind Benutzer, Bereiche, Dateiablage mit Ordnern, Regeln zum Sortieren, Tags, Notizen mit Versionen, Boards, Suche und Backup. Links zwischen Notizen folgen.
 
 Das Projekt hat keine Lizenz. Es gibt keinen Support; Issues und Pull Requests von außen sind nicht vorgesehen. Das Repository nutzt Git-Objekte mit SHA-256 (Git ab 2.30).
 

@@ -123,6 +123,7 @@ struct Search {
 fn art_value(a: Art) -> &'static str {
     match a {
         Art::Note => "notiz",
+        Art::Card => "karte",
         Art::File => "datei",
         Art::Type(t) => t.as_str(),
     }
@@ -131,6 +132,7 @@ fn art_value(a: Art) -> &'static str {
 fn art_label(a: Art) -> &'static str {
     match a {
         Art::Note => "Notiz",
+        Art::Card => "Karte",
         Art::File => "Datei",
         Art::Type(t) => t.label(),
     }
@@ -138,7 +140,7 @@ fn art_label(a: Art) -> &'static str {
 
 /// Alle Arten in Anzeigereihenfolge.
 fn arts() -> impl Iterator<Item = Art> {
-    [Art::Note, Art::File]
+    [Art::Note, Art::Card, Art::File]
         .into_iter()
         .chain(FileType::ALL.into_iter().map(Art::Type))
 }
@@ -312,7 +314,7 @@ fn with_query(query: &str) -> String {
 }
 
 /// `JJJJ-MM-TT` als `TT.MM.JJJJ`.
-fn german_date(d: &str) -> String {
+pub fn german_date(d: &str) -> String {
     d.rsplit('-').collect::<Vec<_>>().join(".")
 }
 
@@ -330,6 +332,7 @@ fn results(found: Found, words: &[String], search: &Search, page: usize) -> Resu
                 shown: search::show(&h, words),
                 href: match h.kind {
                     Kind::Note => format!("/notiz/{}", h.id),
+                    Kind::Card => format!("/karte/{}", h.id),
                     _ => format!("/eintrag/{}", h.id),
                 },
                 kind: match h.kind {

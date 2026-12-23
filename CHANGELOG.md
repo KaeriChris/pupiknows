@@ -4,6 +4,7 @@ Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung a
 
 ## Noch nicht veröffentlicht
 
+- **Boards:** neu im Arbeitsbereich, mit Listen und Karten zum Ziehen (Maus und Touch) oder per Formular. Karten haben Beschreibung, Termin, Zuständige, Checkliste und Tags, lassen sich als erledigt markieren und stehen in der Suche. Rechte kommen wie überall vom Bereich.
 - **Kontingent:** Admins ändern Speicher und Zahl der Einträge je Konto in der Verwaltung unter „Einstellungen“, ohne Neustart. `KB_QUOTA_GB` und `KB_QUOTA_ENTRIES` sind jetzt die Vorgabe, solange dort nichts eingetragen ist.
 
 ## 0.1.0-beta.1

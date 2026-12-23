@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a> › <a href="/bereiche/{{ space_id }}">{{ space_name }}</a></p>
+<h1 class="entry-title">{{ title }}</h1>
+{%- if let Some(n) = notice %}
+<p class="ok" role="status">{{ n }}</p>
+{%- endif %}
+{%- if can_write %}
+<p class="alert" role="alert" data-board-alert hidden></p>
+<details class="more board-settings"><summary>Board bearbeiten</summary>
+  <div class="card stack">
+    <form method="post" action="/board/{{ id }}/name" class="inline-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Name <input name="title" value="{{ title }}" maxlength="100" required autocomplete="off"></label>
+      <button type="submit" class="btn-quiet">Umbenennen</button>
+    </form>
+    <form method="post" action="/board/{{ id }}/loeschen" class="stack danger-zone">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="check"><input type="checkbox" name="confirm" value="ja" required> Ja, dieses Board mit allen Listen und Karten löschen</label>
+      <button type="submit" class="btn-danger">Board löschen</button>
+    </form>
+  </div>
+</details>
+{%- endif %}
+{%- if lists.is_empty() && !can_write %}
+<div class="empty" role="status">Dieses Board hat noch keine Listen.</div>
+{%- endif %}
+<div class="board"{% if can_write %} data-board="{{ csrf }}"{% endif %}>
+  {%- for l in lists %}
+  <section class="board-list" id="liste-{{ l.id }}" data-list="{{ l.id }}" aria-labelledby="liste-{{ l.id }}-name">
+    <div class="board-list-head">
+      <h2 id="liste-{{ l.id }}-name">{{ l.title }}</h2>
+      <span class="badge"><span data-count>{{ l.cards.len() }}</span><span class="sr-only"> Karten</span></span>
+    </div>
+    <ol class="board-cards" data-cards="{{ l.id }}">
+      {%- for k in l.cards %}
+      <li class="board-card{% if k.row.done %} is-done{% endif %}" data-card="{{ k.row.id }}">
+        <a href="/karte/{{ k.row.id }}">{{ k.row.title }}</a>
+        {%- if !k.tags.is_empty() %}
+        <ul class="board-tags" aria-label="Tags">
+          {%- for (t, color) in k.tags %}
+          <li class="tag-c{{ color }}">{{ t }}</li>
+          {%- endfor %}
+        </ul>
+        {%- endif %}
+        {%- if k.row.done || k.due.is_some() || k.row.checks > 0 || k.row.has_body || !k.row.members.is_empty() %}
+        <div class="board-meta">
+          {%- if k.row.done %}<span class="badge">erledigt</span>{% endif %}
+          {%- if let Some(d) = k.due %}<span{% if k.row.overdue %} class="badge warn"{% endif %}>{% if k.row.overdue %}überfällig seit{% else %}bis{% endif %} {{ d }}</span>{% endif %}
+          {%- if k.row.checks > 0 %}<span>☑ {{ k.row.checked }}/{{ k.row.checks }}<span class="sr-only"> Punkte erledigt</span></span>{% endif %}
+          {%- if k.row.has_body %}<span title="Hat eine Beschreibung"><span aria-hidden="true">≡</span><span class="sr-only">mit Beschreibung</span></span>{% endif %}
+          {%- if !k.row.members.is_empty() %}
+          <span class="board-people">
+            {%- for p in k.row.members %}<span title="{{ p.name }}">{% include "person.html" %}<span class="sr-only">{{ p.name }}</span></span>{% endfor -%}
+          </span>
+          {%- endif %}
+        </div>
+        {%- endif %}
+      </li>
+      {%- endfor %}
+    </ol>
+    {%- if can_write %}
+    <form method="post" action="/liste/{{ l.id }}/karten" class="board-add">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="title" maxlength="200" required autocomplete="off" placeholder="Neue Karte" aria-label="Neue Karte in „{{ l.title }}“">
+      <button type="submit" class="btn-quiet" aria-label="Karte in „{{ l.title }}“ anlegen">+</button>
+    </form>
+    <details class="more"><summary>Liste bearbeiten</summary>
+      <div class="stack">
+        <form method="post" action="/liste/{{ l.id }}/name" class="stack">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label>Name <input name="title" value="{{ l.title }}" maxlength="100" required autocomplete="off"></label>
+          <button type="submit" class="btn-quiet">Umbenennen</button>
+        </form>
+        {%- if l.left.is_some() || l.right.is_some() %}
+        <div class="button-row">
+          {%- if let Some(before) = l.left %}
+          <form method="post" action="/liste/{{ l.id }}/verschieben">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button name="before" value="{{ before }}" class="btn-quiet">← Nach links</button>
+          </form>
+          {%- endif %}
+          {%- if let Some(before) = l.right %}
+          <form method="post" action="/liste/{{ l.id }}/verschieben">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button name="before" value="{% if let Some(b) = before %}{{ b }}{% endif %}" class="btn-quiet">Nach rechts →</button>
+          </form>
+          {%- endif %}
+        </div>
+        {%- endif %}
+        <form method="post" action="/liste/{{ l.id }}/loeschen" class="stack danger-zone">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="cards" value="{% for k in l.cards %}{{ k.row.id }},{% endfor %}" data-seen>
+          <label class="check"><input type="checkbox" name="confirm" value="ja" required> Ja, diese Liste mit allen Karten darin löschen</label>
+          <button type="submit" class="btn-danger">Liste löschen</button>
+        </form>
+      </div>
+    </details>
+    {%- endif %}
+  </section>
+  {%- endfor %}
+  {%- if can_write %}
+  <form method="post" action="/board/{{ id }}/listen" class="board-list board-new stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Neue Liste <input name="title" maxlength="100" required autocomplete="off"></label>
+    <button type="submit" class="btn-quiet">Liste anlegen</button>
+  </form>
+  {%- endif %}
+</div>
+{%- if can_write %}
+<p class="hint">Karten und Listen lassen sich ziehen. Ohne Maus: Karte öffnen und unter „Verschieben“ das Ziel wählen, Listen unter „Liste bearbeiten“.</p>
+<script src="{{ layout.static_base }}/sortable.min.js" defer></script>
+<script src="{{ layout.static_base }}/board.js" defer></script>
+{%- endif %}
+{% endblock %}

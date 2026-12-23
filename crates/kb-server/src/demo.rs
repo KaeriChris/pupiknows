@@ -9,6 +9,7 @@ use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _, path::Path};
 use zeroize::Zeroizing;
 
 use crate::{
+    boards, cards,
     db::{self, Db, DbError},
     entries::{self, Details, NewFile},
     folders, password, spaces, token, users,
@@ -194,6 +195,81 @@ impl World {
     }
 }
 
+/// Beispiel-Karte: Liste, Titel, Tag, Beschreibung, Punkte.
+type SampleCard = (
+    usize,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, bool)],
+);
+
+/// Karten auf dem Board im „Garten“.
+const CARDS: [SampleCard; 5] = [
+    (
+        0,
+        "Regentonne aufstellen",
+        "Wasser",
+        "Am besten **vor** dem ersten Frost.\n\n- Platz am Schuppen prüfen\n- Fallrohr anschließen",
+        &[],
+    ),
+    (0, "Werkzeug ausleihen", "Einkauf", "", &[]),
+    (
+        1,
+        "Hochbeet bauen",
+        "Beet",
+        "Maße: 2 m × 1 m.",
+        &[
+            ("Holz kaufen", true),
+            ("Rahmen bauen", true),
+            ("Erde einfüllen", false),
+        ],
+    ),
+    (1, "Tomaten vorziehen", "Beet", "", &[]),
+    (2, "Zaun streichen", "Zaun", "", &[]),
+];
+
+/// Legt das Beispiel-Board an.
+fn seed_board(c: &mut rusqlite::Connection, w: &World) -> Result<Result<(), SeedError>, DbError> {
+    let failed = |_| SeedError("Board nicht angelegt".into());
+    let user = w.anna;
+    let board = match boards::create(c, user, w.garden, "Gartenjahr", &boards::DEFAULT_LISTS)? {
+        Ok(b) => b,
+        Err(r) => return Ok(Err(failed(r))),
+    };
+    let lists = boards::lists(c, board)?;
+    for (n, (list, title, tag, body, checks)) in CARDS.into_iter().enumerate() {
+        let Some(list) = lists.get(list) else {
+            continue;
+        };
+        let id = match cards::create(c, user, list.id, title)? {
+            Ok((_, id)) => id,
+            Err(r) => return Ok(Err(failed(r))),
+        };
+        crate::tags::add_all(c, id, &[tag.to_owned()])?;
+        let mut steps = vec![cards::update(c, user, id, 1, title, body)?.map(|_| ())];
+        for (text, _) in checks {
+            steps.push(cards::add_check(c, user, id, text)?);
+        }
+        for (check, (_, done)) in cards::checks(c, id)?.iter().zip(checks) {
+            let what = cards::CheckChange::Done(*done);
+            steps.push(cards::change_check(c, user, id, check.id, what)?);
+        }
+        if n % 2 == 0 {
+            steps.push(cards::assign(c, user, id, w.ben, true)?);
+        }
+        if n == 2 {
+            steps.push(cards::assign(c, user, id, user, true)?);
+            steps.push(cards::set_due(c, user, id, "2030-04-15")?);
+        }
+        steps.push(cards::set_done(c, user, id, n == 4)?);
+        if let Some(r) = steps.into_iter().find_map(Result::err) {
+            return Ok(Err(failed(r)));
+        }
+    }
+    Ok(Ok(()))
+}
+
 /// Merker in `meta`: Befüllen begonnen bzw. abgeschlossen.
 const STARTED: &str = "demo_started";
 const DONE: &str = "demo_seeded";
@@ -329,6 +405,7 @@ pub async fn seed(db: &Db) -> Result<bool, SeedError> {
             return Err(SeedError(format!("{} nicht eingeordnet", s.title)));
         }
     }
+    db.call(move |c| seed_board(c, &w)).await??;
     db.call(|c| db::meta_set(c, DONE, Some("1"))).await?;
     Ok(true)
 }
@@ -393,6 +470,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(filed_free, 1);
+        let boards = db
+            .call(move |c| boards::recent(c, ben, None, 9))
+            .await
+            .unwrap();
+        let shown: Vec<_> = boards.iter().map(|b| (&*b.title, b.open)).collect();
+        assert_eq!(shown, [("Gartenjahr", 4)]);
     }
 
     #[tokio::test]
