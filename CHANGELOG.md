@@ -2,6 +2,16 @@
 
 Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung auf GitHub.
 
+## Noch nicht veröffentlicht
+
+- **Umlaute:** Textdateien aus Windows (Windows-1252, UTF-16) und ältere Outlook-Nachrichten werden richtig gelesen. Schon gelesene Texte liest die App nach dem Update von selbst neu.
+- **Mail-Anhänge:** Reicht das Kontingent nicht, steht das an der Nachricht, und die App holt die Anhänge später nach, ohne Neustart.
+- **Verbindungen:** Ein einzelner Rechner kann nicht mehr alle Plätze belegen; ungenutzte Verbindungen enden nach 2 Minuten.
+- **Zertifikat:** Das selbst signierte Zertifikat erneuert sich auch ohne Neustart.
+- **Speicher:** `compose.yaml` erlaubt jetzt 2 GB statt 1 GB. Wird es trotzdem knapp, endet der Hilfsprozess und nicht die App. Eine eigene `compose.yaml` bitte anpassen.
+- **Oberfläche:** Nach einem Update lädt der Browser immer die passende Gestaltung.
+- **Kontingent:** Speichern bleibt auch mit sehr vielen Notiz-Versionen schnell.
+
 ## 0.1.0-alpha.1
 
 Erste Vorabversion zum Ausprobieren, nur im internen Netz und nur mit Kopien: Die Originale bleiben, wo sie sind.

@@ -212,7 +212,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/notiz/{id}/version/{number}/loeschen",
             post(notiz_verlauf::delete),
         )
-        .route("/static/{version}/{name}", get(assets::serve))
+        .route("/static/{hash}/{name}", get(assets::serve))
         .route("/healthz", get(health))
         .route("/anmelden", get(auth::login_page).post(auth::login_submit))
         .route("/abmelden", post(auth::logout))

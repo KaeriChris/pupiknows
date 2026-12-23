@@ -28,7 +28,7 @@ const MAX_INPUT: u64 = 100 * 1024 * 1024;
 /// Was der Prozess tun soll.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    /// Klartext (TXT): als UTF-8 lesen, ungültige Bytes ersetzen.
+    /// Klartext (TXT): UTF-8, UTF-16 mit Startmarke oder Windows-1252.
     Text,
     /// JSON: Schlüssel und Werte als Text.
     Json,

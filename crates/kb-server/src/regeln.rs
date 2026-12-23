@@ -621,7 +621,17 @@ pub async fn reapply(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let uid = current.user.id;
-    match db.call(move |c| rules::reapply_space(c, uid, space)).await {
+    let waiting = db.clone();
+    let res = db
+        .call(move |c| {
+            let res = rules::reapply_space(c, uid, space)?;
+            if res.is_ok() {
+                waiting.waiting_parts().retry_space(c, space)?;
+            }
+            Ok(res)
+        })
+        .await;
+    match res {
         Ok(Ok(n)) => {
             parts::fill_later(db, state.extractor.clone());
             Redirect::to(&format!("/bereiche/{space}/regeln?ok=angewendet&n={n}")).into_response()
@@ -648,6 +658,7 @@ pub async fn reapply_entry(
     match db.call(move |c| rules::reapply_entry(c, uid, id)).await {
         Ok(Ok(true)) => {
             // Erst fehlende Anhänge lösen, danach laufen die Regeln.
+            db.waiting_parts().retry(id);
             parts::fill_later(db, state.extractor.clone());
             Redirect::to(&format!("/eintrag/{id}?ok=regeln")).into_response()
         }

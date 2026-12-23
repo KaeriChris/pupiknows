@@ -1,13 +1,18 @@
-# Wöchentliche Update-Vorschläge als PR (Sicherheits-Updates kommen sofort).
+# Nur Sicherheits-Updates als PR. Die Null schaltet die regelmäßigen
+# Versions-Updates ab; für Sicherheits-Updates gilt diese Grenze nicht.
+# Für Docker-Images gibt es keine Sicherheits-Updates: Die Basis-Images im
+# Dockerfile vor jedem Release von Hand prüfen (docs/betrieb.md).
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
-    schedule: { interval: weekly, day: monday }
-    open-pull-requests-limit: 5
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 0
   - package-ecosystem: docker
     directory: /
-    schedule: { interval: weekly, day: monday }
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 0

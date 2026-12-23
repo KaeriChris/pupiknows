@@ -96,6 +96,13 @@ impl AccessPolicy {
         self.direct_peer_ok(peer)
     }
 
+    /// Steht hinter dieser Gegenstelle mehr als ein Rechner (eingetragener
+    /// Proxy), oder ist es der eigene (Healthcheck)?
+    pub fn shared_peer(&self, peer: IpAddr) -> bool {
+        let peer = peer.to_canonical();
+        peer.is_loopback() || Self::in_list(&self.proxies, peer)
+    }
+
     /// Prüfung jeder Anfrage. `peer` ist die echte TCP-Gegenstelle.
     pub fn check(&self, peer: IpAddr, uri: &Uri, headers: &HeaderMap) -> Verdict {
         if !self.direct_peer_ok(peer) {
@@ -174,6 +181,11 @@ impl SharedPolicy {
     /// Siehe [`AccessPolicy::accept_peer`].
     pub fn accept_peer(&self, peer: IpAddr) -> bool {
         self.read().accept_peer(peer)
+    }
+
+    /// Siehe [`AccessPolicy::shared_peer`].
+    pub fn shared_peer(&self, peer: IpAddr) -> bool {
+        self.read().shared_peer(peer)
     }
 
     /// Siehe [`AccessPolicy::check`].

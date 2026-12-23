@@ -28,6 +28,9 @@ const MAX_STDERR: u64 = 4 * 1024;
 /// SIGSYS: vom Seccomp-Filter beendet.
 const SIGSYS: i32 = 31;
 
+/// SIGKILL: Der Kernel brauchte Speicher (das CPU-Limit meldet sich mit SIGXCPU).
+const SIGKILL: i32 = 9;
+
 /// Art der Text-Extraktion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -172,6 +175,8 @@ pub enum ExtractError {
     Spawn(std::io::Error),
     /// Zeitlimit überschritten.
     Timeout,
+    /// Vom System beendet, weil der Speicher knapp war. Liegt nicht an der Datei.
+    Killed,
     /// Ausgabe zu groß.
     OutputTooLarge,
     /// Prozess endete mit Fehler oder Signal.
@@ -185,6 +190,7 @@ impl fmt::Display for ExtractError {
         match self {
             Self::Spawn(e) => write!(f, "Hilfsprozess nicht startbar: {e}"),
             Self::Timeout => f.write_str("Hilfsprozess: Zeitlimit überschritten"),
+            Self::Killed => f.write_str("Hilfsprozess: beendet, Speicher knapp"),
             Self::OutputTooLarge => f.write_str("Hilfsprozess: Ausgabe zu groß"),
             Self::Failed(s) => write!(f, "Hilfsprozess fehlgeschlagen: {s}"),
             Self::BadCrop => f.write_str("Ausschnitt passt nicht zum Bild"),
@@ -290,6 +296,9 @@ impl Extractor {
             .await
             .map_err(|_| ExtractError::Timeout)?;
         let status = status.map_err(ExtractError::Spawn)?;
+        if status.signal() == Some(SIGKILL) {
+            return Err(ExtractError::Killed);
+        }
         let stdout = out.map_err(ExtractError::Spawn)?;
         if stdout.len() as u64 > max_output {
             return Err(ExtractError::OutputTooLarge);
@@ -450,12 +459,24 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn killed_is_not_the_fault_of_the_file() {
+        let sh = Extractor::at("/bin/sh");
+        let run = async |sig: &str| {
+            let args = ["-c".into(), format!("kill -{sig} $$")];
+            sh.run(&args, Vec::new()).await
+        };
+        assert!(matches!(run("KILL").await, Err(ExtractError::Killed)));
+        // Das CPU-Limit dagegen gilt als Fehler der Datei.
+        assert_eq!(run("XCPU").await.unwrap().status.signal(), Some(24));
+    }
+
+    #[tokio::test]
     async fn extracts_text_through_sandbox() {
         let text = extractor()
             .extract(Kind::Text, b"Hallo \xffWelt".to_vec())
             .await
             .unwrap();
-        assert_eq!(text, "Hallo \u{fffd}Welt");
+        assert_eq!(text, "Hallo ÿWelt");
     }
 
     /// Kleinstes PDF mit einer Textzeile (Querverweise korrekt berechnet).

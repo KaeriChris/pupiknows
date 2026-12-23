@@ -106,7 +106,7 @@ impl Layout {
             app_name: APP_NAME,
             subtitle: state.subtitle(),
             version: env!("CARGO_PKG_VERSION"),
-            static_base: STATIC_BASE,
+            static_base: &STATIC_BASE,
             nav: Vec::new(),
             user: None,
             logo: state.store.logo_version(),

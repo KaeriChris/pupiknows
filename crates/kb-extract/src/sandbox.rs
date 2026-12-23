@@ -67,6 +67,7 @@ fn fail(what: &str, e: impl fmt::Display) -> SandboxError {
 
 /// Setzt alle Schutzschichten. Muss vor dem Lesen der Eingabe laufen.
 pub fn apply(limits: Limits) -> Result<Report, SandboxError> {
+    volunteer_for_oom();
     set_limits(limits)?;
     rustix::thread::set_no_new_privs(true).map_err(|e| fail("no_new_privs", e))?;
     let landlock = apply_landlock()?;
@@ -74,19 +75,33 @@ pub fn apply(limits: Limits) -> Result<Report, SandboxError> {
     Ok(Report { landlock })
 }
 
+/// Wird der Speicher im Container knapp, soll der Kernel diesen Prozess beenden
+/// und nicht den Server. Kein Schutz der Sandbox, deshalb zählt ein Fehler nicht.
+fn volunteer_for_oom() {
+    let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
+}
+
 fn set_limits(l: Limits) -> Result<(), SandboxError> {
-    let set = |res: Resource, v: u64, name: &str| {
+    let set_both = |res: Resource, soft: u64, hard: u64, name: &str| {
         setrlimit(
             res,
             Rlimit {
-                current: Some(v),
-                maximum: Some(v),
+                current: Some(soft),
+                maximum: Some(hard),
             },
         )
         .map_err(|e| fail(name, e))
     };
+    let set = |res: Resource, v: u64, name: &str| set_both(res, v, v, name);
     set(Resource::As, l.address_space, "RLIMIT_AS")?;
-    set(Resource::Cpu, l.cpu_seconds, "RLIMIT_CPU")?;
+    // Erst SIGXCPU, dann SIGKILL: So erkennt der Server das Limit und hält es
+    // nicht für Speichermangel.
+    set_both(
+        Resource::Cpu,
+        l.cpu_seconds,
+        l.cpu_seconds + 1,
+        "RLIMIT_CPU",
+    )?;
     set(Resource::Fsize, 0, "RLIMIT_FSIZE")?;
     set(Resource::Core, 0, "RLIMIT_CORE")?;
     set(Resource::Nofile, 8, "RLIMIT_NOFILE")?;

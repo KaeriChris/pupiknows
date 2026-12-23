@@ -1,11 +1,14 @@
 //! Eingebaute statische Dateien. Es gibt keinen Dateisystem-Zugriff: nur die
 //! Einträge dieser Tabelle sind abrufbar (ASVS 13.4: nur erlaubte Dateien).
 
+use std::sync::LazyLock;
+
 use axum::{
     extract::Path,
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use sha2::{Digest, Sha256};
 
 /// Eine eingebaute Datei.
 struct Asset {
@@ -59,13 +62,32 @@ const ASSETS: &[Asset] = &[
     },
 ];
 
-/// Fester Pfad-Präfix mit Version: Dateien dürfen dauerhaft gecacht werden,
-/// ein Update ändert den Pfad.
-pub const STATIC_BASE: &str = concat!("/static/", env!("CARGO_PKG_VERSION"));
+/// Prüfsumme über alle Dateien, gekürzt auf 16 Zeichen.
+static CONTENT_HASH: LazyLock<String> = LazyLock::new(|| content_hash(ASSETS));
+
+/// Pfad-Präfix aus der Prüfsumme: Dateien dürfen dauerhaft gecacht werden,
+/// jede Änderung ergibt einen neuen Pfad, auch bei gleicher Versionsnummer.
+pub static STATIC_BASE: LazyLock<String> = LazyLock::new(|| format!("/static/{}", *CONTENT_HASH));
+
+fn content_hash(assets: &[Asset]) -> String {
+    let mut all = Sha256::new();
+    for a in assets {
+        // Länge mit in die Summe, sonst wären Grenzen zwischen Dateien egal.
+        for part in [a.name.as_bytes(), a.mime.as_bytes(), a.body] {
+            all.update((part.len() as u64).to_le_bytes());
+            all.update(part);
+        }
+    }
+    all.finalize()
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
 
 /// Liefert eine eingebaute Datei aus.
-pub async fn serve(Path((version, name)): Path<(String, String)>) -> Response {
-    if version != env!("CARGO_PKG_VERSION") {
+pub async fn serve(Path((hash, name)): Path<(String, String)>) -> Response {
+    if hash != *CONTENT_HASH {
         return StatusCode::NOT_FOUND.into_response();
     }
     let Some(asset) = ASSETS.iter().find(|a| a.name == name) else {
@@ -83,9 +105,35 @@ pub async fn serve(Path((version, name)): Path<(String, String)>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use sha2::{Digest, Sha256};
-
     use super::*;
+
+    #[test]
+    fn path_follows_the_content() {
+        let one = |body| {
+            content_hash(&[Asset {
+                name: "app.css",
+                mime: "text/css",
+                body,
+            }])
+        };
+        assert_eq!(one(b"a"), one(b"a"));
+        assert_ne!(one(b"a"), one(b"b"));
+        assert_eq!(STATIC_BASE.len(), "/static/".len() + 16);
+    }
+
+    #[tokio::test]
+    async fn only_the_current_path_is_served() {
+        let get = |hash: &str, name: &str| serve(Path((hash.to_owned(), name.to_owned())));
+        assert_eq!(get(&CONTENT_HASH, "app.css").await.status(), StatusCode::OK);
+        assert_eq!(
+            get("0123456789abcdef", "app.css").await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(&CONTENT_HASH, "nichts.css").await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
 
     /// Prüfsummen der Fremd-Bibliotheken, siehe `assets/vendor/README.md`.
     const VENDOR_SHA256: &[(&str, &str)] = &[

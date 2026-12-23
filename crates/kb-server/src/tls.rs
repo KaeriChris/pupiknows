@@ -6,7 +6,7 @@ use std::{
     io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, PoisonError, RwLock},
 };
 
 use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, SanType};
@@ -14,6 +14,7 @@ use rustls::{ServerConfig, crypto::aws_lc_rs};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
+use tokio_rustls::TlsAcceptor;
 
 /// Laufzeit eines selbst erzeugten Zertifikats.
 const SELF_SIGNED_DAYS: i64 = 397;
@@ -62,6 +63,58 @@ pub struct Tls {
     pub config: Arc<ServerConfig>,
     /// SHA-256-Fingerabdruck des Server-Zertifikats (zum Abgleich im Browser).
     pub fingerprint: String,
+}
+
+/// TLS für neue Verbindungen, im laufenden Betrieb austauschbar.
+#[derive(Clone)]
+pub struct SharedAcceptor(Arc<RwLock<TlsAcceptor>>);
+
+impl SharedAcceptor {
+    /// Beginnt mit dieser Einrichtung.
+    pub fn new(tls: &Tls) -> Self {
+        Self(Arc::new(RwLock::new(tls.config.clone().into())))
+    }
+
+    /// Was jetzt gilt.
+    pub fn current(&self) -> TlsAcceptor {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Gilt für alle weiteren Verbindungen; offene behalten ihre.
+    pub fn replace(&self, tls: &Tls) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = tls.config.clone().into();
+    }
+}
+
+/// Erneuert das selbst signierte Zertifikat, falls es bald abläuft, und nimmt es
+/// sofort in Betrieb. `hosts` sind die Namen vom Start, damit neue Namen nicht
+/// unerwartet ein neues Zertifikat auslösen. Liefert den neuen Fingerabdruck.
+pub fn renew(
+    acceptor: &SharedAcceptor,
+    current: &str,
+    dir: &Path,
+    hosts: &[String],
+) -> Result<Option<String>, TlsError> {
+    let tls = self_signed(dir, hosts).or_else(|e| {
+        // Scheitert es erst nach dem Schreiben des Zertifikats, gilt trotzdem das
+        // neue: Der Healthcheck vergleicht mit der Datei. Passen Schlüssel und
+        // Zertifikat dort nicht zusammen, lehnt `load` ab und das alte bleibt.
+        load(&CertFiles {
+            cert: dir.join("cert.pem"),
+            key: dir.join("key.pem"),
+        })
+        .ok()
+        .filter(|t| t.fingerprint != current)
+        .ok_or(e)
+    })?;
+    if tls.fingerprint == current {
+        return Ok(None);
+    }
+    acceptor.replace(&tls);
+    Ok(Some(tls.fingerprint))
 }
 
 /// Lädt vorhandene Dateien. Der private Schlüssel darf nur für den Besitzer lesbar sein.
@@ -255,6 +308,45 @@ mod tests {
         .unwrap();
         let b = self_signed(dir.path(), &[]).unwrap();
         assert_ne!(a.fingerprint, b.fingerprint);
+    }
+
+    #[test]
+    fn renewal_reaches_the_running_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = self_signed(dir.path(), &[]).unwrap();
+        let shared = SharedAcceptor::new(&old);
+        let same = |tls: &Tls| Arc::ptr_eq(shared.current().config(), &tls.config);
+        assert!(same(&old));
+        let renewed = renew(&shared, &old.fingerprint, dir.path(), &[]).unwrap();
+        assert_eq!(renewed, None);
+        assert!(same(&old), "noch lange gültig: nichts tauschen");
+        let soon = OffsetDateTime::now_utc() + Duration::days(5);
+        fs::write(
+            dir.path().join("expires"),
+            soon.unix_timestamp().to_string(),
+        )
+        .unwrap();
+        let new = renew(&shared, &old.fingerprint, dir.path(), &[])
+            .unwrap()
+            .unwrap();
+        assert_ne!(new, old.fingerprint);
+        assert!(!same(&old));
+        // Der Healthcheck vergleicht mit der Datei: Sie passt zum neuen.
+        assert_eq!(self_signed(dir.path(), &[]).unwrap().fingerprint, new);
+
+        // Schreiben bricht nach dem Zertifikat ab: Datei und Betrieb bleiben gleich.
+        fs::remove_file(dir.path().join("expires")).unwrap();
+        fs::create_dir(dir.path().join("expires.tmp")).unwrap();
+        let third = renew(&shared, &new, dir.path(), &[]).unwrap().unwrap();
+        assert_ne!(third, new);
+        let in_file = load(&CertFiles {
+            cert: dir.path().join("cert.pem"),
+            key: dir.path().join("key.pem"),
+        });
+        assert_eq!(in_file.unwrap().fingerprint, third);
+        // Bricht es schon vor dem Zertifikat ab, bleibt das bisherige.
+        fs::create_dir(dir.path().join("cert.tmp")).unwrap();
+        assert!(renew(&shared, &third, dir.path(), &[]).is_err());
     }
 
     /// Echter Handshake im Speicher: TLS 1.3 und hybrider Post-Quanten-Schlüsseltausch.

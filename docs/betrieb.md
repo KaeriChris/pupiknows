@@ -60,7 +60,7 @@ Alle Einstellungen kommen aus Umgebungsvariablen. Ungültige Werte verhindern de
 | `KB_TLS_CERT_FILE`, `KB_TLS_KEY_FILE` | leer | PEM-Dateien bei `KB_TLS=files` |
 | `KB_KEY_MODE` | `file` | `file` (Schlüsseldatei) oder `passphrase` (Tresor-Modus, siehe unten) |
 | `KB_MASTER_KEY_FILE` | `/run/secrets/kb_master_key` | Pfad der Schlüsseldatei |
-| `KB_MAX_CONNECTIONS` | `256` | gleichzeitige Verbindungen |
+| `KB_MAX_CONNECTIONS` | `256` | gleichzeitige Verbindungen; je Adresse höchstens ein Viertel davon |
 | `KB_SESSION_IDLE_HOURS` | `12` | Abmeldung nach so vielen Stunden ohne Aktivität (1–168) |
 | `KB_SESSION_MAX_DAYS` | `14` | Abmeldung spätestens nach so vielen Tagen (1–90) |
 | `KB_QUOTA_GB` | `10` | Speicher je Konto in GB (1–100000) |
@@ -154,7 +154,8 @@ Gelesen werden TXT (auch `.md`, `.csv`, `.log`, `.yaml`, `.xml` und ähnliche), 
 
 - **Welche Art gelesen wird:** PDF nur, wenn der Inhalt ein PDF ist. Text und JSON nur bei passender Endung und wenn der Inhalt nicht als Bild, ZIP oder PDF erkannt wurde. Was dann doch kein Text ist (Null-Bytes) oder kein gültiges JSON, wird abgelehnt. Ein Bild mit der Endung `.txt` wird also nie als Text gelesen. `.msg` nur, wenn der Inhalt eine Compound-Datei (OLE2) ist und Nachrichten-Eigenschaften hat.
 - **Outlook-Nachrichten:** eigener, schmaler Leser nach MS-OXMSG. Gelesen werden nur Betreff, Absender, Empfänger (An, Cc), Sendezeit (UTC) und der Text; Kopfzeilen bleiben einzeilig. Fehlt der Klartext, wird der Text aus dem HTML-Teil gewonnen (eigener Leser: Tags, Skripte und Stile fallen weg, nichts wird nachgeladen), sonst aus dem komprimierten RTF (entpackt bis 32 MB, nur Text, Bilder und Objekte fallen weg). Weitergeleitete Nachrichten werden nicht gelesen. Mit Haken **top secret** wird auch eine Nachricht nie gelesen, nur heruntergeladen.
-- **Anhänge von Outlook-Nachrichten:** Datei-Anhänge löst der Hilfsprozess aus der Nachricht und legt jeden als eigenen Eintrag im selben Bereich und Ordner ab (Dokumentart, Datum und Einordnung wie die Nachricht). Die Nachricht zeigt eine Karte „Anhänge“, jeder Anhang verweist mit „Anhang von“ zurück. Der Name kommt aus der Nachricht, nur der letzte Pfadteil, ohne versteckte Zeichen, höchstens 200 Zeichen; der Typ wird wie beim Hochladen am Inhalt erkannt. Grenzen: höchstens 64 Anhänge und 64 MB zusammen je Nachricht, nur eine Ebene (Anhänge in Anhängen werden nicht weiter zerlegt), gleiche Dateien nur einmal. Eingebettete Nachrichten und OLE-Objekte werden übersprungen. Bei **top secret** wird nichts gelöst. Gelöste Anhänge bleiben eigene Einträge, auch wenn die Nachricht später gelöscht wird.
+- **Anhänge von Outlook-Nachrichten:** Datei-Anhänge löst der Hilfsprozess aus der Nachricht und legt jeden als eigenen Eintrag im selben Bereich und Ordner ab (Dokumentart, Datum und Einordnung wie die Nachricht). Die Nachricht zeigt eine Karte „Anhänge“, jeder Anhang verweist mit „Anhang von“ zurück. Der Name kommt aus der Nachricht, nur der letzte Pfadteil, ohne versteckte Zeichen, höchstens 200 Zeichen; der Typ wird wie beim Hochladen am Inhalt erkannt. Grenzen: höchstens 64 Anhänge und 64 MB zusammen je Nachricht, nur eine Ebene (Anhänge in Anhängen werden nicht weiter zerlegt), gleiche Dateien nur einmal. Reicht das Kontingent des Kontos nicht für alle, legt die App keinen ab, zeigt an der Nachricht einen Hinweis und holt sie nach, sobald genug frei ist und jemand die Nachricht oder die Ablage öffnet. Nach einem Zeitlimit oder Lesefehler versucht sie es frühestens nach einer Stunde wieder, mit „Regeln erneut anwenden“ sofort. Eingebettete Nachrichten und OLE-Objekte werden übersprungen. Bei **top secret** wird nichts gelöst. Gelöste Anhänge bleiben eigene Einträge, auch wenn die Nachricht später gelöscht wird.
+- **Zeichensatz:** Textdateien als UTF-8 oder, mit Startmarke (BOM), als UTF-16. Was kein gültiges UTF-8 ist, liest die App als Windows-1252, so speichert Excel CSV-Dateien häufig. Ältere Outlook-Nachrichten ohne Unicode liest sie mit der Codepage, die in der Nachricht steht.
 - **Grenzen:** höchstens 4 MB Text je Datei, bei `.msg` je Kopffeld 64 KB, JSON bis 128 Ebenen tief, Steuerzeichen werden zu Leerzeichen. Es gelten die Grenzen des Hilfsprozesses (Speicher, CPU-Zeit, 30 Sekunden, kein Netz, Seccomp).
 - **Speicher:** Nur mit Inhaltssuche. Der Text liegt in der verschlüsselten DB und gehört zur Datei, nicht zum Eintrag. Kaputte, verschlüsselte oder eingescannte PDFs (ohne Textebene) werden als „kein Text“ vermerkt. Texterkennung in Bildern (OCR) ist geplant.
 
@@ -262,6 +263,8 @@ Die App prüft **selbst** jede Verbindung, unabhängig von Firewall und Docker:
 
 **Wichtig:** Veröffentlichte Docker-Ports umgehen `ufw`. Die Compose-Vorlage verlangt deshalb `KB_BIND_ADDRESS` ausdrücklich (LAN-Adresse des Hosts), nie `0.0.0.0`, wenn der Host am Internet hängt. Vom Docker-Host selbst die LAN-Adresse aufrufen, nicht `localhost` (das liefe über `docker-proxy` und wird abgewiesen, siehe Punkt 4).
 
+**Verbindungen:** Eine Adresse bekommt höchstens ein Viertel von `KB_MAX_CONNECTIONS`, mindestens aber 8; ein IPv6-Netz (`/64`) zusammen doppelt so viele. Weitere werden getrennt und im Log gemeldet, höchstens einmal je Minute mit ihrer Zahl. Für Proxys aus `KB_TRUSTED_PROXIES` gilt nur die Gesamtzahl. Teilen sich alle Clients eine Adresse (`KB_TRUST_GATEWAY=true`, NAT vor dem VPN), teilen sie sich auch dieses Viertel; bei Bedarf `KB_MAX_CONNECTIONS` erhöhen. Nach 2 Minuten ohne Anfrage schließt die App eine Verbindung, der Browser baut sie bei Bedarf neu auf.
+
 Zusätzliche Netze in `KB_ALLOWED_NETWORKS` müssen mindestens `/8` (IPv4) bzw. `/32` (IPv6) groß sein; öffentliche Bereiche werden beim Start als Warnung geloggt.
 
 ## Netz: kein Weg nach draußen
@@ -298,7 +301,7 @@ In einer Testumgebung mit simuliertem Heimnetz-Client (`192.168.77.2`) und Inter
 ## HTTPS
 
 - **Standard:** Die App spricht selbst HTTPS, nur TLS 1.3 (Mozilla-Profil „Modern“), mit hybridem Post-Quanten-Schlüsseltausch (X25519MLKEM768), HTTP/2 und HSTS. Unverschlüsseltes HTTP auf dem Port wird nicht beantwortet.
-- Beim ersten Start erzeugt sie ein **selbst signiertes Zertifikat** (ECDSA P-256, 397 Tage, Erneuerung 30 Tage vor Ablauf) unter `/data/tls/`. Der SHA-256-Fingerabdruck steht im Log (`docker compose logs | grep Fingerabdruck`). Beim ersten Aufruf warnt der Browser; dann den Fingerabdruck im Zertifikatsdialog mit dem Log vergleichen. Eingetragene `KB_TRUSTED_HOSTS` landen im Zertifikat. Neu erzeugen: `/data/tls/` löschen und neu starten.
+- Beim ersten Start erzeugt sie ein **selbst signiertes Zertifikat** (ECDSA P-256, 397 Tage, Erneuerung 30 Tage vor Ablauf) unter `/data/tls/`. Der SHA-256-Fingerabdruck steht im Log (`docker compose logs | grep Fingerabdruck`). Beim ersten Aufruf warnt der Browser; dann den Fingerabdruck im Zertifikatsdialog mit dem Log vergleichen. Eingetragene `KB_TRUSTED_HOSTS` landen im Zertifikat. Neu erzeugen: `/data/tls/` löschen und neu starten. Ob es bald abläuft, prüft die App beim Start und danach täglich. Ein erneuertes Zertifikat gilt sofort, ohne Neustart; der neue Fingerabdruck steht im Log, und der Browser warnt einmal.
 - **Eigenes Zertifikat** (z. B. von einer eigenen CA): `KB_TLS=files` mit `KB_TLS_CERT_FILE` und `KB_TLS_KEY_FILE`, den Pfaden **im Container**. Der private Schlüssel darf nur für den Benutzer `10001` lesbar sein, sonst startet die App nicht (`sudo chown 10001:10001 secrets/tls.key && sudo chmod 0400 secrets/tls.key`); das Zertifikat muss er lesen können. Beide einbinden, z. B. mit einer `compose.override.yaml` neben `compose.yaml`:
 
   ```yaml
@@ -318,8 +321,9 @@ Die Version steht in `Cargo.toml` und unten auf jeder Seite. Vorabversionen hei�
 
 **Release machen**
 
-1. In einem PR die Version in `Cargo.toml` erhöhen, einmal `cargo build` laufen lassen (zieht `Cargo.lock` nach) und in `CHANGELOG.md` einen Abschnitt `## <Version>` schreiben.
-2. Nach dem Merge auf GitHub: **Actions → Release → Run workflow**, Branch `main`.
+1. Die Basis-Images im `Dockerfile` auf neue Fassungen prüfen und die Digests anheben. Dafür kommen keine automatischen PRs; Dependabot meldet nur Sicherheits-Updates für Rust-Bibliotheken und GitHub-Actions.
+2. In einem PR die Version in `Cargo.toml` erhöhen, einmal `cargo build` laufen lassen (zieht `Cargo.lock` nach) und in `CHANGELOG.md` einen Abschnitt `## <Version>` schreiben.
+3. Nach dem Merge auf GitHub: **Actions → Release → Run workflow**, Branch `main`.
 
 Der Ablauf prüft alles wie die CI, lädt genau das geprüfte Image hoch und legt Git-Tag `v<Version>` und Release an. Am Release hängen die Stückliste (SBOM, CycloneDX) der Rust-Bibliotheken und die Liste der Debian-Pakete im Image. Eine Version, die es schon gibt, oder eine ohne Abschnitt in `CHANGELOG.md` lehnt er ab. Bricht nur das Veröffentlichen ab, reicht „Re-run failed jobs“ (bis 30 Tage danach).
 
@@ -393,6 +397,7 @@ Das Einspielen vor dem Ernstfall einmal auf einem anderen Rechner ausprobieren.
 Hochgeladene Dateien liest nie der Server selbst, sondern pro Datei ein kurzlebiger Prozess `kb-extract`. Er bekommt die Datei über eine Pipe, keine Umgebungsvariablen und sperrt sich vor dem Lesen selbst ein:
 
 - **Limits:** 1 GiB Adressraum, 20 s CPU, keine Dateien schreiben, keine Kindprozesse, kein Core-Dump; dazu 30 s Wanduhr-Limit und 16 MiB Ausgabe-Limit vom Server.
+- **Speicher knapp:** Der Hilfsprozess meldet sich beim Kernel als erster zum Beenden (`oom_score_adj`). Stößt der Container an `mem_limit` (2 GB), trifft es ihn und nicht die App; die Datei wird später erneut versucht.
 - **Landlock:** kein Dateisystem- und kein Netzzugriff, keine Signale nach außen.
 - **Seccomp:** nur eine Handvoll Systemaufrufe (stdin lesen, stdout/stderr schreiben, Speicher ohne Ausführrechte, beenden). Alles andere beendet den Prozess sofort.
 

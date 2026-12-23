@@ -532,8 +532,10 @@ pub async fn settings_save(
         )
     };
     let subtitle = form.subtitle.trim().to_owned();
-    if subtitle.chars().count() > crate::config::MAX_SUBTITLE_CHARS
-        || subtitle.chars().any(crate::text::is_hidden)
+    // Fest vorgegeben: Das Feld ist gesperrt, sein Inhalt zählt nicht.
+    if state.config.subtitle.is_none()
+        && (subtitle.chars().count() > crate::config::MAX_SUBTITLE_CHARS
+            || subtitle.chars().any(crate::text::is_hidden))
     {
         return fail("Der Untertitel darf höchstens 80 Zeichen ohne Steuerzeichen haben.".into());
     }
