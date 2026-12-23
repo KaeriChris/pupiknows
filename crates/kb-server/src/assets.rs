@@ -38,6 +38,16 @@ const ASSETS: &[Asset] = &[
         mime: "text/javascript; charset=utf-8",
         body: include_bytes!("../assets/viewer.mjs"),
     },
+    Asset {
+        name: "board.js",
+        mime: "text/javascript; charset=utf-8",
+        body: include_bytes!("../assets/board.js"),
+    },
+    Asset {
+        name: "sortable.min.js",
+        mime: "text/javascript; charset=utf-8",
+        body: include_bytes!("../assets/vendor/sortable-1.15.7.min.js"),
+    },
     // pdf.js: Bibliothek, Worker und die Bilddekoder ohne WebAssembly.
     // Die Namen der Dekoder sind von pdf.js fest vorgegeben (`wasmUrl` + Name).
     Asset {
@@ -140,6 +150,10 @@ mod tests {
         (
             "htmx.min.js",
             "d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717",
+        ),
+        (
+            "sortable.min.js",
+            "bf4241bc73fef7f11c59a283a69fe8051cdd31c6d8ff5a2b9ba219e7831fcf76",
         ),
         (
             "pdf.min.mjs",

@@ -416,6 +416,53 @@ details.menu[open] > .menu-body {
 .note-body table { border-collapse: collapse; }
 .note-body th, .note-body td { border: 1px solid var(--line); padding: .3rem .6rem; }
 
+/* Boards: Listen nebeneinander, seitlich rollbar */
+main:has(> .board) { width: 100%; }
+.board-settings { margin: 0 0 var(--s4); }
+.board-settings > .card { max-width: 36rem; margin: 0; }
+.board { display: flex; align-items: flex-start; gap: var(--s4); overflow-x: auto; padding-bottom: var(--s4); }
+.board-list { flex: 0 0 18rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-soft); }
+.board-list:target { border-color: var(--accent); }
+.board-new { border-style: dashed; border-color: var(--line-strong); }
+.board-list-head { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2); }
+.board-list-head h2 { margin: 0; font-size: var(--t-h3); overflow-wrap: anywhere; min-width: 0; }
+.board-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); align-content: start; min-height: 2.5rem; }
+.board-card { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); padding: var(--s3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-s); box-shadow: var(--shadow-card); }
+.board-card:hover { border-color: var(--accent); }
+.board-card > a { color: var(--fg); font-weight: 500; text-decoration: none; overflow-wrap: anywhere; }
+/* Die ganze Karte ist der Link. */
+.board-card > a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-s); }
+.board-card > a:focus-visible { outline: none; }
+.board-card > a:focus-visible::after { outline: 3px solid var(--focus); outline-offset: 1px; }
+.board-card.is-done > a { color: var(--fg-muted); text-decoration: line-through; }
+.board[data-board] :is(.board-card, .board-list-head) { cursor: grab; }
+.board.is-stale :is(.board-card, .board-list-head) { cursor: default; }
+.is-ghost { opacity: .45; }
+.board-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); color: var(--fg-muted); font-size: var(--t-small); }
+.board-people { display: inline-flex; gap: .2rem; margin-left: auto; }
+.board-people .avatar { vertical-align: middle; }
+.board-tags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); font-size: .8rem; color: var(--fg-muted); overflow-wrap: anywhere; }
+.board-tags li::before { content: ""; display: inline-block; width: .6rem; height: .6rem; margin-right: .3rem; border-radius: 2px; background: var(--tag-color); }
+.tag-c0 { --tag-color: light-dark(#1f7a3a, #4cc472); }
+.tag-c1 { --tag-color: light-dark(#2563a8, #6aaef0); }
+.tag-c2 { --tag-color: light-dark(#b3261e, #ff9d94); }
+.tag-c3 { --tag-color: light-dark(#9a6700, #d9a520); }
+.tag-c4 { --tag-color: light-dark(#7a3fa0, #c792ea); }
+.tag-c5 { --tag-color: light-dark(#0f7c80, #4fc6c9); }
+.board-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s2); }
+.board-list > .more > summary { color: var(--fg-muted); font-size: var(--t-small); }
+
+/* Checkliste einer Karte */
+.check-list { list-style: none; margin: 0; padding: 0; }
+.check-list > li { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s2); border-top: 1px solid var(--line); }
+.check-list > li:first-child { border-top: 0; }
+.check-list form:first-child { flex: 1; min-width: 0; }
+.check-list .tag-remove { padding: .5rem; }
+.check-toggle { display: flex; gap: var(--s2); width: 100%; padding: .4rem 0; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; }
+button.check-toggle { cursor: pointer; }
+.check-text { overflow-wrap: anywhere; min-width: 0; }
+.check-list .is-done .check-text { color: var(--fg-muted); text-decoration: line-through; }
+
 /* Tags */
 .tag-list { list-style: none; margin: 0 0 .75rem; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
 .tag { display: inline-flex; align-items: center; gap: .25rem; padding: .15rem .6rem; border: 1px solid var(--line); border-radius: var(--pill); background: var(--bg-soft); }

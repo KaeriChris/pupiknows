@@ -1,4 +1,4 @@
-//! Seiten für Notizen: Liste im Arbeitsbereich, neu, ansehen, bearbeiten,
+//! Seiten für Notizen: Arbeitsbereich mit Boards und Notizen, neu, ansehen, bearbeiten,
 //! löschen. Die Vorschau rendert der Server ([`crate::markdown`]), ohne
 //! JavaScript: der Knopf „Vorschau“ schickt das Formular ab, ohne zu speichern.
 
@@ -17,6 +17,7 @@ use serde::Deserialize;
 use crate::{
     app::AppState,
     blobs::{BlobError, NO_SPACE},
+    boards,
     db::{Db, DbError},
     eintrag::space_label,
     entries, markdown,
@@ -38,10 +39,23 @@ pub struct Row {
     when: String,
 }
 
+/// Board in der Liste.
+#[derive(Debug)]
+struct BoardRow {
+    id: i64,
+    title: String,
+    space: String,
+    open: i64,
+    when: String,
+}
+
 #[derive(Template)]
 #[template(path = "arbeitsbereich.html")]
 struct ListPage {
     layout: Layout,
+    boards: Vec<BoardRow>,
+    /// Es gibt vielleicht mehr Boards, als hier stehen.
+    boards_cut: bool,
     notes: Vec<Row>,
     can_create: bool,
     notice: Option<&'static str>,
@@ -73,8 +87,8 @@ struct NotePage {
 /// Bereich zur Auswahl beim Anlegen.
 #[derive(Debug)]
 pub struct Target {
-    id: i64,
-    name: String,
+    pub id: i64,
+    pub name: String,
 }
 
 #[derive(Template)]
@@ -135,7 +149,7 @@ pub fn layout(state: &AppState, current: &Current) -> Layout {
 }
 
 /// Bereiche, in denen `user` schreiben darf.
-fn writable(c: &Connection, user: i64) -> Result<Vec<Target>, DbError> {
+pub fn writable(c: &Connection, user: i64) -> Result<Vec<Target>, DbError> {
     Ok(spaces::list_for(c, user)?
         .into_iter()
         .filter(|s| s.space.role >= Role::Write)
@@ -152,7 +166,10 @@ pub struct Notice {
     pub ok: Option<String>,
 }
 
-/// Arbeitsbereich: zuletzt geänderte Notizen.
+/// So viele Boards und Notizen zeigt der Arbeitsbereich höchstens.
+const MAX_ROWS: usize = 200;
+
+/// Arbeitsbereich: zuletzt geänderte Boards und Notizen.
 pub async fn list(
     State(state): State<Arc<AppState>>,
     Extension(current): Extension<Current>,
@@ -163,12 +180,19 @@ pub async fn list(
     };
     let uid = current.user.id;
     let res = db
-        .call(move |c| Ok((notes::recent(c, uid, 200)?, !writable(c, uid)?.is_empty())))
+        .call(move |c| {
+            Ok((
+                boards::recent(c, uid, None, MAX_ROWS as i64)?,
+                notes::recent(c, uid, MAX_ROWS as i64)?,
+                !writable(c, uid)?.is_empty(),
+            ))
+        })
         .await;
-    let (rows, can_create) = match res {
+    let (boards, rows, can_create) = match res {
         Ok(r) => r,
         Err(e) => return db_error(&e),
     };
+    let boards_cut = boards.len() >= MAX_ROWS;
     let notes = rows
         .into_iter()
         .map(|n| Row {
@@ -178,10 +202,26 @@ pub async fn list(
             when: token::format_utc(n.updated_at),
         })
         .collect();
-    let notice = (q.ok.as_deref() == Some("geloescht")).then_some("Notiz gelöscht.");
+    let boards = boards
+        .into_iter()
+        .map(|b| BoardRow {
+            id: b.id,
+            title: b.title,
+            space: space_label(b.private, &b.space_name),
+            open: b.open,
+            when: token::format_utc(b.updated_at),
+        })
+        .collect();
+    let notice = match q.ok.as_deref() {
+        Some("geloescht") => Some("Notiz gelöscht."),
+        Some("board-weg") => Some("Board gelöscht."),
+        _ => None,
+    };
     pages::render_status(
         &ListPage {
             layout: layout(&state, &current),
+            boards,
+            boards_cut,
             notes,
             can_create,
             notice,
@@ -190,10 +230,20 @@ pub async fn list(
     )
 }
 
-/// Vorbelegung für „neue Notiz“ (`?bereich=`).
+/// Vorbelegung für „neue Notiz“ und „neues Board“ (`?bereich=`).
 #[derive(Debug, Deserialize)]
 pub struct NewQuery {
     bereich: Option<i64>,
+}
+
+impl NewQuery {
+    /// Der gewünschte Bereich, wenn er zur Auswahl steht, sonst der erste.
+    pub fn space(&self, targets: &[Target]) -> i64 {
+        self.bereich
+            .filter(|b| targets.iter().any(|t| t.id == *b))
+            .or_else(|| targets.first().map(|t| t.id))
+            .unwrap_or_default()
+    }
 }
 
 /// Formular: neue Notiz.
@@ -213,11 +263,7 @@ pub async fn new_page(
     if targets.is_empty() {
         return denied(&state, &current, Denied::Forbidden);
     }
-    let space = q
-        .bereich
-        .filter(|b| targets.iter().any(|t| t.id == *b))
-        .or_else(|| targets.first().map(|t| t.id))
-        .unwrap_or_default();
+    let space = q.space(&targets);
     pages::render_status(
         &FormPage {
             layout: layout(&state, &current),
@@ -320,6 +366,21 @@ pub async fn store<T: Send + 'static>(
     entries: u64,
     f: impl FnOnce(&mut Connection) -> Result<T, DbError> + Send + 'static,
 ) -> Result<Result<T, &'static str>, DbError> {
+    let add = Usage {
+        bytes: bytes as u64,
+        entries,
+    };
+    store_sized(db, user, move |_| Ok(add), f).await
+}
+
+/// Wie [`store`], wenn erst die Datenbank weiß, wie viel dazukommt. Kommt nichts
+/// dazu, geht es auch über der Grenze: Kürzen muss immer möglich sein.
+pub async fn store_sized<T: Send + 'static>(
+    db: &Db,
+    user: i64,
+    size: impl FnOnce(&Connection) -> Result<Usage, DbError> + Send + 'static,
+    f: impl FnOnce(&mut Connection) -> Result<T, DbError> + Send + 'static,
+) -> Result<Result<T, &'static str>, DbError> {
     match db.blobs().require_room() {
         Ok(()) => {}
         Err(BlobError::NoSpace) => {
@@ -329,13 +390,14 @@ pub async fn store<T: Send + 'static>(
         Err(e) => return Err(DbError::Io(std::io::Error::other(e))),
     }
     let quota = db.quota();
-    let add = Usage {
-        bytes: bytes as u64,
-        entries,
-    };
-    db.call(move |c| match quota::check(c, user, quota, add)? {
-        Ok(()) => f(c).map(Ok),
-        Err(full) => Ok(Err(full.message())),
+    db.call(move |c| {
+        let add = size(c)?;
+        if add != Usage::default()
+            && let Err(full) = quota::check(c, user, quota, add)?
+        {
+            return Ok(Err(full.message()));
+        }
+        f(c).map(Ok)
     })
     .await
 }
@@ -607,6 +669,13 @@ pub struct DeleteForm {
     pub confirm: Option<String>,
 }
 
+impl DeleteForm {
+    /// Häkchen gesetzt?
+    pub fn confirmed(&self) -> bool {
+        self.confirm.as_deref() == Some("ja")
+    }
+}
+
 /// Notiz löschen.
 pub async fn delete(
     State(state): State<Arc<AppState>>,
@@ -617,7 +686,7 @@ pub async fn delete(
     if !current.csrf_ok(&form.csrf) {
         return pages::csrf_failed(&state);
     }
-    if form.confirm.as_deref() != Some("ja") {
+    if !form.confirmed() {
         return show(
             &state,
             &current,

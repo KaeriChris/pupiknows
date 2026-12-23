@@ -2,25 +2,47 @@
 {% block title %}Arbeitsbereich{% endblock %}
 {% block content %}
 <h1>Arbeitsbereich</h1>
-<p class="lead">Notizen; Bücher und Projekt-Boards folgen.</p>
+<p class="lead">Boards für Projekte und Aufgaben, Notizen für alles zum Nachlesen.</p>
 {%- if let Some(n) = notice %}
 <p class="ok" role="status">{{ n }}</p>
 {%- endif %}
-{%- if can_create %}
-<p class="button-row"><a class="btn" href="/notiz/neu">Neue Notiz</a></p>
-{%- endif %}
 <section class="card">
-{%- if notes.is_empty() %}
-<div class="empty" role="status">Noch keine Notizen.</div>
-{%- else %}
-<table class="table">
-  <thead><tr><th>Notiz</th><th>Bereich</th><th>Geändert</th></tr></thead>
-  <tbody>
-  {%- for n in notes %}
-    <tr><td class="wrap"><a href="/notiz/{{ n.id }}">{{ n.title }}</a></td><td>{{ n.space }}</td><td>{{ n.when }}</td></tr>
-  {%- endfor %}
-  </tbody>
-</table>
-{%- endif %}
+  <h2>Boards</h2>
+  {%- if boards.is_empty() %}
+  <div class="empty" role="status">Noch keine Boards.</div>
+  {%- else %}
+  <table class="table">
+    <thead><tr><th>Board</th><th>Bereich</th><th>Offene Karten</th><th>Geändert</th></tr></thead>
+    <tbody>
+    {%- for b in boards %}
+      <tr><td class="wrap"><a href="/board/{{ b.id }}">{{ b.title }}</a></td><td>{{ b.space }}</td><td>{{ b.open }}</td><td>{{ b.when }}</td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- if boards_cut %}
+  <p class="hint">Hier stehen nur die zuletzt geänderten. Alle Boards eines Bereichs zeigt seine Seite unter <a href="/bereiche">Bereiche</a>.</p>
+  {%- endif %}
+  {%- endif %}
+  {%- if can_create %}
+  <p class="button-row"><a class="btn" href="/board/neu">Neues Board</a></p>
+  {%- endif %}
+</section>
+<section class="card">
+  <h2>Notizen</h2>
+  {%- if notes.is_empty() %}
+  <div class="empty" role="status">Noch keine Notizen.</div>
+  {%- else %}
+  <table class="table">
+    <thead><tr><th>Notiz</th><th>Bereich</th><th>Geändert</th></tr></thead>
+    <tbody>
+    {%- for n in notes %}
+      <tr><td class="wrap"><a href="/notiz/{{ n.id }}">{{ n.title }}</a></td><td>{{ n.space }}</td><td>{{ n.when }}</td></tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+  {%- if can_create %}
+  <p class="button-row"><a class="btn" href="/notiz/neu">Neue Notiz</a></p>
+  {%- endif %}
 </section>
 {% endblock %}

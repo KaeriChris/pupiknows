@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Neues Board{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a></p>
+<h1>Neues Board</h1>
+<form method="post" action="/board/neu" class="card stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Name
+    <input name="title" maxlength="100" required autocomplete="off" autofocus>
+  </label>
+  <label>Bereich
+    <select name="space" required>
+      {%- for t in targets %}
+      <option value="{{ t.id }}"{% if t.id == space %} selected{% endif %}>{{ t.name }}</option>
+      {%- endfor %}
+    </select>
+    <span class="hint">Alle Mitglieder des Bereichs sehen das Board. Mit der Rolle „Schreiben“ können sie es bearbeiten.</span>
+  </label>
+  <label class="check"><input type="checkbox" name="lists" value="ja" checked> Mit den Listen „Offen“, „In Arbeit“ und „Erledigt“ beginnen</label>
+  <button type="submit" class="btn">Anlegen</button>
+</form>
+{% endblock %}

@@ -74,6 +74,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0021_quota_index.sql"),
     ),
     ("charsets", include_str!("../migrations/0022_charsets.sql")),
+    ("boards", include_str!("../migrations/0023_boards.sql")),
 ];
 
 /// Anzahl aufbewahrter Backups vor Migrationen.

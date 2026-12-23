@@ -64,7 +64,7 @@
       <input type="number" name="gb" value="{{ v.quota_gb }}" min="1" max="100000" step="1" placeholder="{{ v.base_quota.gb() }}">
       <span class="hint">1 bis 100000. Leer: Vorgabe des Servers, {{ v.base_quota.gb() }} GB.</span>
     </label>
-    <label>Einträge (Dateien und Notizen)
+    <label>Einträge (Dateien, Notizen und Karten)
       <input type="number" name="entries" value="{{ v.quota_entries }}" min="1" max="10000000" step="1" placeholder="{{ v.base_quota.entries }}">
       <span class="hint">1 bis 10000000. Leer: Vorgabe des Servers, {{ v.base_quota.entries }} Einträge.</span>
     </label>

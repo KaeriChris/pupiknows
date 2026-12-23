@@ -157,6 +157,8 @@ pub struct Found {
 pub enum Form {
     /// Notiz.
     Note,
+    /// Karte auf einem Board.
+    Card,
     /// Irgendeine Datei.
     File,
     /// Datei eines Typs.
@@ -203,6 +205,7 @@ impl Filter {
         match self.form {
             None => {}
             Some(Form::Note) => out.push("e.kind = 'note'".to_owned()),
+            Some(Form::Card) => out.push("e.kind = 'card'".to_owned()),
             Some(Form::File) => out.push("e.kind = 'file'".to_owned()),
             Some(Form::Type(t)) => {
                 let p = bind(Value::Text(t.as_str().to_owned()));
@@ -402,11 +405,13 @@ pub fn run(
 /// Lädt den Inhalt eines Treffers, solange `budget` reicht. Nur für Einträge,
 /// die [`run`] schon als lesbar und „im Inhalt gefunden“ geliefert hat.
 fn body(c: &Connection, h: &Hit, budget: &mut i64) -> Result<Option<String>, DbError> {
-    let from = if h.kind == Kind::Note {
-        "notes WHERE entry_id = ?1"
-    } else {
-        "texts WHERE blob_id = (SELECT blob_id FROM entries WHERE id = ?1 \
-         AND secret = 0 AND content_search = 1)"
+    let from = match h.kind {
+        Kind::Note => "notes WHERE entry_id = ?1",
+        Kind::Card => "cards WHERE entry_id = ?1",
+        Kind::File | Kind::Mail => {
+            "texts WHERE blob_id = (SELECT blob_id FROM entries WHERE id = ?1 \
+             AND secret = 0 AND content_search = 1)"
+        }
     };
     // Erst die Größe: Sie kostet kein Lesen des ganzen Textes.
     let size: Option<i64> = c

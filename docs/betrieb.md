@@ -18,7 +18,7 @@ Was drin ist:
 
 - Bereiche **Familie** (Ben darf nur lesen) und **Garten** (Ben darf mitschreiben), dazu je ein privater Bereich.
 - Familie: Stromrechnung (PDF) im freien Ordner *Rechnung › 2025 › Strom*, Mietvertrag mit Beschreibung, ein Kontoauszug mit Haken **top secret** (kein Textauszug).
-- Garten: Pflanzplan (JSON-Ansicht) und ein Bild. Anna privat: eine Einkaufsliste unter „Noch nicht eingeordnet“. Ben privat: ein Bild.
+- Garten: Pflanzplan (JSON-Ansicht), ein Bild und das Board *Gartenjahr*. Anna privat: eine Einkaufsliste unter „Noch nicht eingeordnet“. Ben privat: ein Bild.
 
 Zum Ausprobieren: hochladen mit „Speichern unter“, als Ben in *Familie* nichts ändern können, PDF- und JSON-Ansicht, Ordner anlegen, unter *Verwaltung › Ablage* die Grundstruktur ändern.
 
@@ -45,7 +45,7 @@ Alle Einstellungen kommen aus Umgebungsvariablen. Ungültige Werte verhindern de
 | `KB_SESSION_IDLE_HOURS` | `12` | Abmeldung nach so vielen Stunden ohne Aktivität (1–168) |
 | `KB_SESSION_MAX_DAYS` | `14` | Abmeldung spätestens nach so vielen Tagen (1–90) |
 | `KB_QUOTA_GB` | `10` | Speicher je Konto in GB (1–100000); Vorgabe, die Verwaltung kann sie ändern |
-| `KB_QUOTA_ENTRIES` | `20000` | Dateien und Notizen je Konto (1–10000000); Vorgabe, die Verwaltung kann sie ändern |
+| `KB_QUOTA_ENTRIES` | `20000` | Dateien, Notizen und Karten je Konto (1–10000000); Vorgabe, die Verwaltung kann sie ändern |
 | `KB_LOG` | `info` | Log-Stufe (`error`, `warn`, `info`, `debug`) |
 
 ## Einrichtung
@@ -157,13 +157,13 @@ Regeln gehören zu einem Bereich und gelten für Dateien dort; anlegen, ändern 
 
 ## Tags
 
-Tags machen Einträge ohne gespeicherten Text auffindbar. Beim Hochladen als Komma-Liste, danach auf der Eintrags- und Notizseite (Rolle „Schreiben“; hinzufügen mit Vorschlägen aus vorhandenen Tags, entfernen mit ×). Regeln: höchstens 30 je Eintrag, je 1 bis 50 Zeichen, kein Komma, keine versteckten Zeichen, `#` vorne fällt weg, Leerraum wird zu einem Leerzeichen, Groß/Klein zählt nicht doppelt. Die **Suche** listet alle Tags aus Bereichen, die man lesen darf, mit Anzahl; ein Klick zeigt die Einträge und grenzt eine weitere Suche auf den Tag ein. Tags sind auch bei top secret erlaubt, weil sie Angaben des Nutzers sind.
+Tags machen Einträge ohne gespeicherten Text auffindbar. Beim Hochladen als Komma-Liste, danach auf der Seite des Eintrags, der Notiz oder der Karte (Rolle „Schreiben“; hinzufügen mit Vorschlägen aus vorhandenen Tags, entfernen mit ×). Regeln: höchstens 30 je Eintrag, je 1 bis 50 Zeichen, kein Komma, keine versteckten Zeichen, `#` vorne fällt weg, Leerraum wird zu einem Leerzeichen, Groß/Klein zählt nicht doppelt. Die **Suche** listet alle Tags aus Bereichen, die man lesen darf, mit Anzahl; ein Klick zeigt die Einträge und grenzt eine weitere Suche auf den Tag ein. Tags sind auch bei top secret erlaubt, weil sie Angaben des Nutzers sind.
 
 ## Suche
 
-Die **Suche** findet Dateien und Notizen aus allen Bereichen, die man lesen darf.
+Die **Suche** findet Dateien, Notizen und Karten aus allen Bereichen, die man lesen darf.
 
-- **Wo gesucht wird:** Titel, Dateiname, Tags, Dokumentart, Ordner, Datum (ohne Datum des Dokuments der Tag der Ablage), Absender und Beschreibung; dazu der Text von Notizen und von Dateien mit Inhaltssuche. Alle Wörter müssen vorkommen, jedes darf woanders stehen (`Strom Rechnung 2025`). Text in Anführungszeichen gilt als genauer Wortlaut.
+- **Wo gesucht wird:** Titel, Dateiname, Tags, Dokumentart, Ordner, Datum (ohne Datum des Dokuments der Tag der Ablage), Absender und Beschreibung; dazu der Text von Notizen, die Beschreibung von Karten und der Text von Dateien mit Inhaltssuche. Namen von Boards und Listen und Punkte in Checklisten gehören nicht dazu. Alle Wörter müssen vorkommen, jedes darf woanders stehen (`Strom Rechnung 2025`). Text in Anführungszeichen gilt als genauer Wortlaut.
 - **Wortteile:** In den Angaben zählen auch Wortteile („rechnung“ findet „Stromrechnung“), in Texten der Wortanfang. Ein und zwei Zeichen zählen nur als ganzes Wort, Mehrteiliges wie `7.3.2025` oder `E-Mail` beginnt am Wortanfang. Groß/Klein, Akzente und Schreibweise der Umlaute sind egal (`Müller`, `mueller`; `Straße`, `strasse`). Ein Datum geht als `07.03.2025`, `7.3.2025`, `2025-03-07` oder `März 2025`.
 - **Reihenfolge:** Treffer im Titel zuerst, dann in Tags, dann der Rest, jeweils zuletzt geänderte zuerst. 25 je Seite, bis 40 Seiten; höchstens 8 Wörter und 200 Zeichen. Fundstellen sind hervorgehoben. Auszüge aus Inhalten gibt es je Seite für bis zu 8 MB Text, danach steht dort nur „Im Inhalt gefunden“. Gleichzeitig laufen höchstens 4 Suchen, je Konto 2; weitere warten bis zu 10 Sekunden.
 - **Rechte:** Jede Suche filtert nach den Bereichen des Kontos, auch bei Admins. Ohne Inhaltssuche oder mit „top secret“ findet der Inhalt nie, auch wenn dieselbe Datei an anderer Stelle mit Inhaltssuche liegt; Angaben und Tags zählen weiter. Die Reihenfolge nutzt keine Zahlen aus fremden Bereichen.
@@ -172,7 +172,7 @@ Die **Suche** findet Dateien und Notizen aus allen Bereichen, die man lesen darf
 
 ### Filter und Ansichten
 
-- **Filter** (unter „Filter“ aufklappen): Art (Notiz, Datei oder ein Dateityp wie PDF, Bild, Outlook-Nachricht), Dokumentart, Bereich, „Angelegt von“, Tag und Datum von/bis (einschließlich; Datum des Dokuments, sonst der Tag der Ablage in UTC). Alle gesetzten Filter müssen zutreffen, sie gehen auch ohne Suchwort. Jeder gesetzte Filter steht über den Treffern und lässt sich dort mit × aufheben.
+- **Filter** (unter „Filter“ aufklappen): Art (Notiz, Karte, Datei oder ein Dateityp wie PDF, Bild, Outlook-Nachricht), Dokumentart, Bereich, „Angelegt von“, Tag und Datum von/bis (einschließlich; Datum des Dokuments, sonst der Tag der Ablage in UTC). Alle gesetzten Filter müssen zutreffen, sie gehen auch ohne Suchwort. Jeder gesetzte Filter steht über den Treffern und lässt sich dort mit × aufheben.
 - **Rechte:** Filter grenzen nur ein. Zur Auswahl stehen nur eigene Bereiche und Personen, die darin etwas angelegt haben. Ein Bereich ohne Leserecht verhält sich wie einer, den es nicht gibt („nicht verfügbar“, keine Treffer).
 - **Ansichten:** „Diese Suche als Ansicht speichern“ merkt sich Suchwörter und Filter unter einem Namen (bis 64 Zeichen, höchstens 50 je Konto). Sie stehen auf der leeren Suchseite unter „Meine Ansichten“. Derselbe Name ersetzt die alte Ansicht. Ansichten sieht nur das eigene Konto; gespeichert ist die Suche, nicht das Ergebnis, Rechte gelten also bei jedem Öffnen neu.
 
@@ -185,6 +185,17 @@ Im **Arbeitsbereich** stehen die zuletzt geänderten Notizen aus allen Bereichen
 - **Was im Verlauf bleibt:** die neuesten 200 Versionen je Notiz, ältere fallen beim Speichern weg. Wer die Notiz lesen darf, sieht auch den Verlauf. **Etwas Vertrauliches, das aus dem Text gelöscht wurde, steht also weiter in alten Versionen**; dafür gibt es das Löschen einzelner Versionen (nächster Punkt). Die Suche findet nur den aktuellen Text. Notizen von vor dem Update beginnen mit ihrem damaligen Stand als Version 1.
 - **Einzelne Versionen löschen:** auf der Seite einer alten Version, mit Häkchen (Rolle „Schreiben“, wie beim Löschen der ganzen Notiz). Das lässt sich nicht rückgängig machen; im Verlauf fehlt danach die Nummer, im Protokoll steht, wer sie gelöscht hat (ohne Titel und Text). Die aktuelle Version lässt sich so nicht löschen. Jede Version enthält den ganzen Text, Vertrauliches kann also in mehreren stehen. In Backups, die vorher entstanden sind (auch den automatischen unter `/data/db/backups/`), bleibt die Version enthalten.
 - **Schutz gegen eingeschleusten Code:** Markdown wird mit `pulldown-cmark` zerlegt und nur über eine feste Erlaubnisliste zu HTML: Überschriften, Absätze, Listen, Aufgaben (als ☑/☐), Zitate, Code, Tabellen, Hervorhebung, Links. Rohes HTML aus der Notiz erscheint als Text. Links nur mit `http`, `https`, `mailto` oder relativ; Adressen mit Leer- oder Steuerzeichen fallen weg (der Text bleibt). Bilder werden zu Links, damit nichts von außen nachgeladen wird. Keine `style`-, `class`- oder `id`-Attribute. Die Ausgabe steht in einem Bereich mit `hx-disable`; dazu gilt die strenge CSP. Wiki-Links, Bilder aus der Ablage und der Editor folgen.
+
+## Boards
+
+Boards stehen im **Arbeitsbereich** über den Notizen und auf der Seite ihres Bereichs. Ein Board gehört zu einem Bereich: Wer dort „Lesen“ darf, sieht es mit allen Karten; „Schreiben“ erlaubt alles andere, auch das Löschen. Boards und Karten bleiben in ihrem Bereich, Karten auf ihrem Board.
+
+- **Listen und Karten:** Karten und Listen lassen sich mit der Maus ziehen, auf Touch-Geräten nach kurzem Halten. Dasselbe geht ohne Ziehen und ohne JavaScript: auf der Seite der Karte unter „Verschieben“, bei Listen unter „Liste bearbeiten“. Ändern andere das Board gleichzeitig, sieht man das erst nach dem Neuladen; passt ein Zug nicht mehr zum neuen Stand, lehnt der Server ihn mit einer Meldung ab.
+- **Karte:** Pflicht ist nur der Titel (bis 200 Zeichen). Dazu Beschreibung in Markdown (bis 20 000 Zeichen, gleiche Erlaubnisliste wie bei Notizen), Termin, Zuständige, Checkliste, Tags und „erledigt“. Überfällig ist eine offene Karte ab dem Tag nach dem Termin (UTC).
+- **Gleichzeitig bearbeiten:** Hat inzwischen jemand Titel oder Beschreibung geändert, wird nichts überschrieben; der eigene Text bleibt im Formular. Einen Verlauf wie bei Notizen gibt es für Karten nicht.
+- **Zuständige:** nur Personen mit Zugriff auf den Bereich. Wer den Bereich verlässt, ist dort für nichts mehr zuständig. Benachrichtigungen gibt es nicht.
+- **Löschen** ist endgültig. Eine Liste geht mit ihren Karten, aber nur, wenn darin noch dieselben liegen wie beim Bestätigen; ein Board geht mit allem darin. Im Protokoll steht, wer gelöscht hat, ohne Titel und Text.
+- **Grenzen:** 200 Boards je Bereich, 30 Listen und 2000 Karten je Board, 100 Punkte je Checkliste.
 
 ## Oberfläche
 
@@ -214,7 +225,7 @@ Hochgeladene Dateien liegen unter `/data/blobs/`, jede einzeln verschlüsselt (X
 
 Damit niemand allein den Platz für alle verbraucht, hat jedes Konto eine Grenze: 10 GB und 20 000 Einträge. Admins ändern beides für alle Konten zusammen unter **Verwaltung › Einstellungen › Speicher je Konto**, das gilt sofort. Ist dort ein Feld leer, gilt die Vorgabe aus `KB_QUOTA_GB` oder `KB_QUOTA_ENTRIES` (Änderung nach einem Neustart). Eine kleinere Grenze löscht nichts. Den eigenen Stand zeigt die Seite **Konto**.
 
-- Gezählt wird, was ein Konto angelegt hat, auch in geteilten Bereichen: Dateien (auch gelöste Mail-Anhänge) und jede gespeicherte Fassung einer Notiz. Gleiche Dateien zählen bei jedem Eintrag voll, obwohl sie nur einmal gespeichert sind; sonst verriete der Verbrauch, ob es eine Datei anderswo schon gibt. Bereiche, in denen das Konto nicht mehr schreiben darf, zählen nicht mit.
+- Gezählt wird, was ein Konto angelegt hat, auch in geteilten Bereichen: Dateien (auch gelöste Mail-Anhänge) jede gespeicherte Fassung einer Notiz und Karten auf Boards. Bei Karten zählt die Beschreibung bei der Person, die sie zuletzt gespeichert hat, ein Punkt der Checkliste bei der, die ihn angelegt hat. Gleiche Dateien zählen bei jedem Eintrag voll, obwohl sie nur einmal gespeichert sind; sonst verriete der Verbrauch, ob es eine Datei anderswo schon gibt. Bereiche, in denen das Konto nicht mehr schreiben darf, zählen nicht mit.
 - Wer die Grenze erreicht, kann weiter lesen, herunterladen und löschen, aber nichts Neues ablegen. Passen die Anhänge einer Mail nicht alle hinein, legt die App keinen davon ab; die Mail selbst bleibt vollständig. Fehlende Anhänge holt sie nach, sobald wieder Platz ist (siehe „Lesemodi und Text aus Dateien“).
 - Unabhängig davon nimmt die App nichts mehr an, wenn auf dem Datenträger weniger als 256 MB frei sind. So laufen Datenbank und Anmeldung weiter. Vorschaubilder, gelesene Texte und Backups zählen nicht zum Kontingent; für den Datenträger also mehr einplanen als die Summe der Konten.
 
@@ -338,7 +349,7 @@ Unter **Verwaltung → Backup** (nur Admins):
 - Es läuft immer nur ein Auftrag. Nach einem neuen, heilen Backup bleiben insgesamt **5**: Zuerst löscht die App unbrauchbare, dann die mit Lücken, dann die ältesten. Hat das neue selbst Lücken (siehe „Prüfen“), löscht sie nichts, denn ältere enthalten vielleicht noch heile Fassungen. Zeitgesteuert gibt es sie noch nicht.
 - **Platz:** Jedes Backup ist etwa so groß wie Datenbank und Dateien zusammen. Reicht der Platz nicht (256 MB müssen für den Betrieb frei bleiben), beginnt es nicht.
 
-**Was drin ist:** Datenbank (Konten, Bereiche, Einträge, Notizen, Suchindex, Einstellungen, Logo), alle Dateien und im Tresor-Modus die Tresor-Datei (Salz). **Nicht drin:** der Hauptschlüssel, `secrets/`, `.env`, das TLS-Zertifikat und die zusätzlichen Netze und Hostnamen aus `/data/settings/access`. Diese gesondert sichern oder nach dem Einspielen neu eintragen.
+**Was drin ist:** Datenbank (Konten, Bereiche, Einträge, Notizen, Boards, Suchindex, Einstellungen, Logo), alle Dateien und im Tresor-Modus die Tresor-Datei (Salz). **Nicht drin:** der Hauptschlüssel, `secrets/`, `.env`, das TLS-Zertifikat und die zusätzlichen Netze und Hostnamen aus `/data/settings/access`. Diese gesondert sichern oder nach dem Einspielen neu eintragen.
 
 **Schutz:** Alles darin ist verschlüsselt wie auf dem Server. Wer die Datei hat, sieht ohne Schlüssel nur Zeitpunkt, Anzahl und Größe der Dateien. Jede Änderung an der Datei fällt auf. Im Tresor-Modus schützt allein die Passphrase: Wer das Backup hat, kann Passphrasen in Ruhe durchprobieren, also eine lange wählen. Endgültig Gelöschtes bleibt in älteren Backups enthalten.
 

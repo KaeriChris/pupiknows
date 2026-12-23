@@ -647,6 +647,15 @@ pub fn get(
     })
 }
 
+/// Ein Eintrag, den `user` ändern darf und der einen eigenen Platz in der
+/// Ablage hat. Karten haben keinen: Sie liegen auf ihrem Board.
+fn get_fileable(c: &Connection, user: i64, id: i64) -> Result<Result<Entry, Denied>, DbError> {
+    Ok(match get(c, user, id, Role::Write)? {
+        Ok(e) if e.kind == Kind::Card => Err(Denied::NotFound),
+        r => r,
+    })
+}
+
 /// Ein Eintrag mit dem Namen seines Bereichs und dem Stand der Vorschau.
 #[derive(Debug, Clone)]
 pub struct Listed {
@@ -720,7 +729,7 @@ pub fn move_to(
     target: i64,
 ) -> Result<Result<(), Denied>, DbError> {
     let tx = c.transaction()?;
-    let e = match get(&tx, user, id, Role::Write)? {
+    let e = match get_fileable(&tx, user, id)? {
         Ok(e) => e,
         Err(d) => return Ok(Err(d)),
     };
@@ -782,7 +791,7 @@ pub fn classify(
     d: &Details,
 ) -> Result<folders::Outcome<()>, DbError> {
     let tx = c.transaction()?;
-    let e = match get(&tx, user, id, Role::Write)? {
+    let e = match get_fileable(&tx, user, id)? {
         Ok(e) => e,
         Err(d) => return Ok(Err(d)),
     };
@@ -878,7 +887,7 @@ pub fn move_to_folder(
     folder: Option<i64>,
 ) -> Result<folders::Outcome<()>, DbError> {
     let tx = c.transaction()?;
-    let e = match get(&tx, user, id, Role::Write)? {
+    let e = match get_fileable(&tx, user, id)? {
         Ok(e) => e,
         Err(d) => return Ok(Err(d)),
     };
@@ -904,7 +913,7 @@ pub fn move_to_fixed(
     id: i64,
 ) -> Result<folders::Outcome<()>, DbError> {
     let tx = c.transaction()?;
-    let e = match get(&tx, user, id, Role::Write)? {
+    let e = match get_fileable(&tx, user, id)? {
         Ok(e) => e,
         Err(d) => return Ok(Err(d)),
     };
@@ -920,8 +929,8 @@ pub fn move_to_fixed(
 }
 
 /// Einträge direkt in einem Ordner (`None`: direkt im Bereich), eingeordnete
-/// bzw. mit `filed = false` die noch nicht eingeordneten. Neueste zuerst;
-/// die Rechte prüft der Aufrufer am Bereich.
+/// bzw. mit `filed = false` die noch nicht eingeordneten. Karten stehen auf
+/// ihrem Board, nicht hier. Neueste zuerst; die Rechte prüft der Aufrufer am Bereich.
 pub fn in_folder(
     c: &Connection,
     space_id: i64,
@@ -931,6 +940,7 @@ pub fn in_folder(
 ) -> Result<Vec<Entry>, DbError> {
     let mut stmt = c.prepare(&format!(
         "SELECT {ENTRY_COLS} FROM {ENTRY_FROM} WHERE e.space_id = ?1 AND e.folder_id IS ?2 \
+         AND e.kind <> 'card' \
          AND (e.filed_at IS NOT NULL) = ?3 ORDER BY e.created_at DESC, e.id DESC LIMIT ?4"
     ))?;
     let rows = stmt.query_map(params![space_id, folder, filed, limit], map_entry)?;

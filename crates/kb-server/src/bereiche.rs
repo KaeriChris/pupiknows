@@ -18,6 +18,7 @@ use serde::Deserialize;
 
 use crate::{
     app::AppState,
+    boards,
     db::DbError,
     entries,
     ordner::{self, Listing},
@@ -71,6 +72,7 @@ struct DetailPage {
     space: Space,
     members: Vec<Member>,
     list: Listing,
+    boards: Vec<boards::Listed>,
     roles: [Role; 3],
     notice: Option<&'static str>,
     error: Option<String>,
@@ -210,7 +212,7 @@ pub async fn create(
     }
 }
 
-type Loaded = (Space, Vec<Member>, Listing);
+type Loaded = (Space, Vec<Member>, Listing, Vec<boards::Listed>);
 
 /// Daten für die Detailseite, mit Rechteprüfung (mindestens Lesen).
 fn load(c: &Connection, me: i64, id: i64) -> Result<Result<Loaded, Denied>, DbError> {
@@ -227,7 +229,8 @@ fn load(c: &Connection, me: i64, id: i64) -> Result<Result<Loaded, Denied>, DbEr
         Ok(l) => l,
         Err(d) => return Ok(Err(d)),
     };
-    Ok(Ok((space, members, list)))
+    let boards = boards::recent(c, me, Some(id), boards::MAX_BOARDS)?;
+    Ok(Ok((space, members, list, boards)))
 }
 
 async fn show_detail(
@@ -243,7 +246,7 @@ async fn show_detail(
     };
     let me = current.user.id;
     match db.call(move |c| load(c, me, id)).await {
-        Ok(Ok((space, members, list))) => pages::render_status(
+        Ok(Ok((space, members, list, boards))) => pages::render_status(
             &DetailPage {
                 layout: Layout::new(state, Some(Section::Bereiche), current),
                 csrf: current.csrf.clone(),
@@ -251,6 +254,7 @@ async fn show_detail(
                 space,
                 members,
                 list,
+                boards,
                 roles: Role::ALL,
                 notice,
                 error,

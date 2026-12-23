@@ -8,7 +8,7 @@
     <input type="search" id="q" name="q" value="{{ search.q }}" maxlength="200" autocomplete="off" placeholder="z. B. Strom Rechnung 2025"{% if results.is_none() %} autofocus{% endif %}>
     <button type="submit" class="btn">Suchen</button>
     <details class="info"><summary aria-label="So funktioniert die Suche">?</summary>
-      <span>Gesucht wird in Titel, Dateiname, Tags, Dokumentart, Ordner, Datum, Absender und Beschreibung, dazu im Text von Notizen und von Dateien mit Inhaltssuche. Alle Wörter müssen vorkommen. In den Angaben zählen auch Wortteile („rechnung“ findet „Stromrechnung“), in Texten der Wortanfang; Wörter mit ein oder zwei Buchstaben nur als ganzes Wort. Mit "Anführungszeichen" suchst du nach genauem Wortlaut.</span>
+      <span>Gesucht wird in Titel, Dateiname, Tags, Dokumentart, Ordner, Datum, Absender und Beschreibung, dazu im Text von Notizen, Karten und von Dateien mit Inhaltssuche. Alle Wörter müssen vorkommen. In den Angaben zählen auch Wortteile („rechnung“ findet „Stromrechnung“), in Texten der Wortanfang; Wörter mit ein oder zwei Buchstaben nur als ganzes Wort. Mit "Anführungszeichen" suchst du nach genauem Wortlaut.</span>
     </details>
     {#- Gesetzte Filter stehen unter dem Formular; zugeklappt bleiben die Treffer oben. -#}
     <details class="more filters"{% if error.is_some() %} open{% endif %}><summary>Filter{% if !active.is_empty() %} <span class="badge">{{ active.len() }} gesetzt</span>{% endif %}</summary>
