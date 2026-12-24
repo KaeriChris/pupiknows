@@ -14,7 +14,7 @@
 #
 # Werte in einer .env-Datei neben dieser Datei setzen, z. B.:
 #   KB_BIND_ADDRESS=192.168.1.10   # Pflicht: Host-Adresse im Heimnetz
-#   KB_IMAGE=ghcr.io/kaerichris/pupiknows:0.1.0-beta.1   # veröffentlichtes Image
+#   KB_IMAGE=ghcr.io/kaerichris/pupiknows:0.1.0-beta.2   # veröffentlichtes Image
 #   KB_PORT=8080
 #   KB_SUBTITLE=Familienwissen
 #   KB_ALLOWED_NETWORKS=10.8.0.0/24   # z. B. VPN-Netz, falls nicht privat

@@ -15,7 +15,7 @@ Schritt für Schritt vom leeren Server bis zum geprobten Backup. Was die App im 
 1. Ordner anlegen und die Compose-Vorlage der gewünschten Version holen. Die Versionen stehen unter [Releases](https://github.com/KaeriChris/pupiknows/releases):
 
    ```sh
-   VERSION=0.1.0-beta.1
+   VERSION=0.1.0-beta.2
    sudo install -d -o "$USER" /opt/knowledgebase
    cd /opt/knowledgebase
    curl -fLO "https://raw.githubusercontent.com/KaeriChris/pupiknows/v$VERSION/compose.yaml"
@@ -32,11 +32,11 @@ Schritt für Schritt vom leeren Server bis zum geprobten Backup. Was die App im 
 
    **Ohne diesen Schlüssel sind Daten und Backups verloren.** Er steckt in keinem Backup, also getrennt davon aufbewahren. Wer lieber nach jedem Neustart eine Passphrase eingibt, nimmt den [Tresor-Modus](betrieb.md#tresor-modus-passphrase); das geht nur vor der Einrichtung.
 
-3. Datei `.env` anlegen. Die Zeile mit `KB_IMAGE` steht fertig im Release. Mit der Prüfsumme (`@sha256:…`) startet nur genau dieses Image:
+3. Datei `.env` anlegen. Die Zeile mit `KB_IMAGE` steht fertig im Release. Wer die Herkunft des Images prüfen will: [Signatur](betrieb.md#versionen-und-releases). Mit der Prüfsumme (`@sha256:…`) startet nur genau dieses Image:
 
    ```sh
    KB_BIND_ADDRESS=192.168.1.10
-   KB_IMAGE=ghcr.io/kaerichris/pupiknows:0.1.0-beta.1@sha256:…
+   KB_IMAGE=ghcr.io/kaerichris/pupiknows:0.1.0-beta.2@sha256:…
    ```
 
    Oft nützlich: `KB_TRUSTED_HOSTS=kb.home.arpa`, wenn die App über einen Namen erreichbar sein soll. Alle Werte: [Konfiguration](betrieb.md#konfiguration).
@@ -61,7 +61,7 @@ Statt Schritt 1 das ganze Repository holen (Git ab 2.30), `KB_IMAGE` weglassen, 
 
 ```sh
 sudo install -d -o "$USER" /opt/knowledgebase
-git clone --branch v0.1.0-beta.1 https://github.com/KaeriChris/pupiknows.git /opt/knowledgebase
+git clone --branch v0.1.0-beta.2 https://github.com/KaeriChris/pupiknows.git /opt/knowledgebase
 cd /opt/knowledgebase
 docker compose up -d --build   # der erste Bau dauert einige Minuten
 ```
