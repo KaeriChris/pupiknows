@@ -6,6 +6,8 @@
 {%- if let Some(n) = notice %}
 <p class="ok" role="status">{{ n }}</p>
 {%- endif %}
+{%- let l = live %}
+{% include "live.html" %}
 {%- if can_write %}
 <p class="alert" role="alert" data-board-alert hidden></p>
 <details class="more board-settings"><summary>Board bearbeiten</summary>
@@ -44,11 +46,12 @@
           {%- endfor %}
         </ul>
         {%- endif %}
-        {%- if k.row.done || k.due.is_some() || k.row.checks > 0 || k.row.has_body || !k.row.members.is_empty() %}
+        {%- if k.row.done || k.due.is_some() || k.row.checks > 0 || k.row.has_body || k.row.comments > 0 || !k.row.members.is_empty() %}
         <div class="board-meta">
           {%- if k.row.done %}<span class="badge">erledigt</span>{% endif %}
           {%- if let Some(d) = k.due %}<span{% if k.row.overdue %} class="badge warn"{% endif %}>{% if k.row.overdue %}überfällig seit{% else %}bis{% endif %} {{ d }}</span>{% endif %}
           {%- if k.row.checks > 0 %}<span>☑ {{ k.row.checked }}/{{ k.row.checks }}<span class="sr-only"> Punkte erledigt</span></span>{% endif %}
+          {%- if k.row.comments > 0 %}<span title="Kommentare"><span aria-hidden="true">✎ {{ k.row.comments }}</span><span class="sr-only">{{ k.row.comments }} Kommentare</span></span>{% endif %}
           {%- if k.row.has_body %}<span title="Hat eine Beschreibung"><span aria-hidden="true">≡</span><span class="sr-only">mit Beschreibung</span></span>{% endif %}
           {%- if !k.row.members.is_empty() %}
           <span class="board-people">

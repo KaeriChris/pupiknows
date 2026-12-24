@@ -15,6 +15,7 @@ mod blobs;
 mod boards;
 mod boardseite;
 mod cards;
+mod comments;
 mod config;
 mod conflicts;
 mod db;
@@ -34,6 +35,7 @@ mod health;
 mod images;
 mod karte;
 mod keys;
+mod live;
 mod lock;
 mod markdown;
 mod net;
@@ -231,7 +233,9 @@ async fn serve(config: Config, demo: bool) -> std::io::Result<()> {
     let listener = TcpListener::bind(config.listen).await?;
     let max = config.max_connections;
     let needs_wizard = store.phase() == Phase::Setup;
+    let live = Arc::new(live::Live::new(max));
     let state = Arc::new(AppState {
+        live: live.clone(),
         config,
         policy: policy.clone(),
         base_policy,
@@ -246,14 +250,10 @@ async fn serve(config: Config, demo: bool) -> std::io::Result<()> {
             setup::Wizard::idle()
         },
     });
-    server::serve(
-        listener,
-        app::router(state),
-        policy,
-        tls,
-        max,
-        server::shutdown_signal(),
-    )
+    server::serve(listener, app::router(state), policy, tls, max, async move {
+        server::shutdown_signal().await;
+        live.stop();
+    })
     .await
 }
 

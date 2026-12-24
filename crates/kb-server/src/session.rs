@@ -116,8 +116,22 @@ pub fn create(
     Ok(token::hex(&raw))
 }
 
+/// Wer eine Anfrage ausgelöst hat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// Eine Person: Das verschiebt den Ablauf nach Inaktivität.
+    Person,
+    /// Die offene Seite von selbst; zählt nicht als Aktivität.
+    Page,
+}
+
 /// Sucht die Sitzung zu einem Cookie-Wert. Abgelaufene Sitzungen werden gelöscht.
-pub fn lookup(c: &Connection, cookie: &str, life: Lifetime) -> Result<Option<Current>, DbError> {
+pub fn lookup(
+    c: &Connection,
+    cookie: &str,
+    life: Lifetime,
+    origin: Origin,
+) -> Result<Option<Current>, DbError> {
     let Some(raw) = token::unhex32(cookie) else {
         return Ok(None);
     };
@@ -154,7 +168,7 @@ pub fn lookup(c: &Connection, cookie: &str, life: Lifetime) -> Result<Option<Cur
         delete(c, &hash)?;
         return Ok(None);
     }
-    if now - last_seen > TOUCH_INTERVAL {
+    if origin == Origin::Person && now - last_seen > TOUCH_INTERVAL {
         c.execute(
             "UPDATE sessions SET last_seen = ?2 WHERE token_hash = ?1",
             params![hash.as_slice(), now],
@@ -166,6 +180,19 @@ pub fn lookup(c: &Connection, cookie: &str, life: Lifetime) -> Result<Option<Cur
         token_hash: hash,
         must_change_password,
     }))
+}
+
+/// Gilt die Sitzung noch, mit freigeschaltetem Konto? Ändert nichts; für
+/// Antworten, die länger offen bleiben als die Prüfung am Anfang.
+pub fn still_valid(c: &Connection, token_hash: &[u8; 32], life: Lifetime) -> Result<bool, DbError> {
+    let now = token::now();
+    Ok(c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.token_hash = ?1 AND s.created_at >= ?2 AND s.last_seen >= ?3 \
+         AND u.disabled = 0 AND u.must_change_password = 0)",
+        params![token_hash.as_slice(), now - life.absolute, now - life.idle],
+        |r| r.get(0),
+    )?)
 }
 
 /// Beendet eine Sitzung.
@@ -293,7 +320,7 @@ mod tests {
         db.call(|c| {
             let uid = users::create(c, "anna", "Anna", "$argon2id$dummy-hash-xx", true)?;
             let tok = create(c, uid, "192.168.1.5", "Firefox")?;
-            let cur = lookup(c, &tok, LIFE)?.unwrap();
+            let cur = lookup(c, &tok, LIFE, Origin::Person)?.unwrap();
             assert_eq!(cur.user.username, "anna");
             assert!(cur.user.is_admin);
             assert!(cur.csrf_ok(&cur.csrf.clone()));
@@ -307,7 +334,7 @@ mod tests {
             assert_eq!(n, 0);
             // Inaktivität: last_seen in die Vergangenheit setzen.
             c.execute("UPDATE sessions SET last_seen = last_seen - 7200", [])?;
-            assert!(lookup(c, &tok, LIFE)?.is_none());
+            assert!(lookup(c, &tok, LIFE, Origin::Person)?.is_none());
             assert_eq!(
                 c.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0))?,
                 0
@@ -315,18 +342,55 @@ mod tests {
             // Absolute Laufzeit.
             let tok = create(c, uid, "192.168.1.5", "Firefox")?;
             c.execute("UPDATE sessions SET created_at = created_at - 90000", [])?;
-            assert!(lookup(c, &tok, LIFE)?.is_none());
+            assert!(lookup(c, &tok, LIFE, Origin::Person)?.is_none());
             // Gesperrtes Konto.
             let tok = create(c, uid, "192.168.1.5", "Firefox")?;
             c.execute("UPDATE users SET disabled = 1", [])?;
-            assert!(lookup(c, &tok, LIFE)?.is_none());
+            assert!(lookup(c, &tok, LIFE, Origin::Person)?.is_none());
             c.execute("UPDATE users SET disabled = 0", [])?;
             // Abmelden.
-            let cur = lookup(c, &tok, LIFE)?.unwrap();
+            let cur = lookup(c, &tok, LIFE, Origin::Person)?.unwrap();
             delete(c, &cur.token_hash)?;
-            assert!(lookup(c, &tok, LIFE)?.is_none());
+            assert!(lookup(c, &tok, LIFE, Origin::Person)?.is_none());
             // Kaputte Werte.
-            assert!(lookup(c, "abc", LIFE)?.is_none());
+            assert!(lookup(c, "abc", LIFE, Origin::Person)?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Was eine offene Seite von selbst holt, verlängert die Sitzung nicht.
+    #[tokio::test]
+    async fn open_pages_do_not_keep_a_session_alive() {
+        let (_d, db) = test_db();
+        db.call(|c| {
+            let uid = users::create(c, "anna", "Anna", "$argon2id$dummy-hash-xx", false)?;
+            let tok = create(c, uid, "10.0.0.1", "A")?;
+            let hash = token::sha256(&token::unhex32(&tok).unwrap());
+            let back = |c: &Connection, s: i64| {
+                c.execute("UPDATE sessions SET last_seen = last_seen - ?1", [s])
+            };
+            back(c, LIFE.idle - 100)?;
+            assert!(lookup(c, &tok, LIFE, Origin::Page)?.is_some());
+            assert!(still_valid(c, &hash, LIFE)?);
+            back(c, 200)?;
+            assert!(!still_valid(c, &hash, LIFE)?);
+            assert!(lookup(c, &tok, LIFE, Origin::Page)?.is_none());
+
+            let tok = create(c, uid, "10.0.0.1", "A")?;
+            let hash = token::sha256(&token::unhex32(&tok).unwrap());
+            back(c, LIFE.idle - 100)?;
+            assert!(lookup(c, &tok, LIFE, Origin::Person)?.is_some());
+            back(c, 200)?;
+            assert!(still_valid(c, &hash, LIFE)?);
+            c.execute("UPDATE users SET must_change_password = 1", [])?;
+            assert!(!still_valid(c, &hash, LIFE)?);
+            c.execute(
+                "UPDATE users SET must_change_password = 0, disabled = 1",
+                [],
+            )?;
+            assert!(!still_valid(c, &hash, LIFE)?);
             Ok(())
         })
         .await
@@ -339,7 +403,8 @@ mod tests {
         db.call(|c| {
             let uid = users::create(c, "anna", "Anna", "$argon2id$dummy-hash-xx", false)?;
             let tok = create(c, uid, "10.0.0.1", "A")?;
-            let forced = |c: &Connection| Ok::<_, DbError>(lookup(c, &tok, LIFE)?.unwrap());
+            let forced =
+                |c: &Connection| Ok::<_, DbError>(lookup(c, &tok, LIFE, Origin::Person)?.unwrap());
             assert!(!forced(c)?.must_change_password);
             users::require_password_change(c, uid)?;
             assert!(forced(c)?.must_change_password);
@@ -365,17 +430,17 @@ mod tests {
             let uid = users::create(c, "anna", "Anna", "$argon2id$dummy-hash-xx", false)?;
             let a = create(c, uid, "10.0.0.1", "A")?;
             let b = create(c, uid, "10.0.0.2", "B")?;
-            let cur = lookup(c, &a, LIFE)?.unwrap();
+            let cur = lookup(c, &a, LIFE, Origin::Person)?.unwrap();
             let all = list(c, uid, &cur.token_hash, LIFE)?;
             assert_eq!(all.len(), 2);
             assert_eq!(all.iter().filter(|s| s.current).count(), 1);
             let other = all.iter().find(|s| !s.current).unwrap();
             assert!(!delete_by_public_id(c, uid + 1, &other.id)?);
             assert!(delete_by_public_id(c, uid, &other.id)?);
-            assert!(lookup(c, &b, LIFE)?.is_none());
+            assert!(lookup(c, &b, LIFE, Origin::Person)?.is_none());
             let _c = create(c, uid, "10.0.0.3", "C")?;
             assert_eq!(delete_others(c, uid, Some(&cur.token_hash))?, 1);
-            assert!(lookup(c, &a, LIFE)?.is_some());
+            assert!(lookup(c, &a, LIFE, Origin::Person)?.is_some());
             Ok(())
         })
         .await

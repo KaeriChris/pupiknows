@@ -17,11 +17,15 @@ use crate::{
     boards::{self, List, Refused},
     boardseite::{CONFIRM, Cost, change, db_error, done, from_script, parse_before, refused},
     cards::{self, Card, Check, CheckChange, Person, Place},
+    comments::{self, Comment},
     eintrag::space_label,
-    entries, markdown,
+    entries,
+    live::LiveView,
+    markdown,
     notes::Saved,
     notiz::{self, DeleteForm, Notice},
     pages::{self, Layout},
+    quota::Usage,
     session::Current,
     spaces::Role,
     suche::german_date,
@@ -52,6 +56,11 @@ struct CardPage {
     suggestions: Vec<String>,
     draft: Draft,
     max: usize,
+    comments: Vec<CommentView>,
+    /// Text für „Neuer Kommentar“, wenn er nicht gespeichert werden konnte.
+    new_comment: CommentDraft,
+    max_comment: usize,
+    live: LiveView,
     notice: Option<&'static str>,
 }
 
@@ -64,6 +73,69 @@ struct Draft {
     stand: i64,
     /// Aufgeklappt mit dieser Meldung: Speichern ging nicht.
     error: Option<&'static str>,
+}
+
+/// Text eines Kommentars im Formular.
+#[derive(Debug, Default)]
+struct CommentDraft {
+    /// Kommentar, der geändert werden sollte; `None`: ein neuer.
+    id: Option<i64>,
+    body: String,
+    /// Speichern ging nicht.
+    error: Option<&'static str>,
+}
+
+/// Kommentar auf der Seite.
+#[derive(Debug)]
+struct CommentView {
+    id: i64,
+    author: Option<Person>,
+    when: String,
+    edited: Option<String>,
+    html: String,
+    /// Formular zum Ändern, nur beim eigenen Kommentar.
+    form: Option<CommentDraft>,
+    can_delete: bool,
+}
+
+/// Eingaben, die nicht gespeichert werden konnten und stehen bleiben.
+#[derive(Debug, Default)]
+struct Drafts {
+    card: Option<Draft>,
+    comment: Option<CommentDraft>,
+}
+
+/// Bereitet die Kommentare für `user` auf. Ein Entwurf ersetzt den Text im
+/// Formular seines Kommentars.
+fn comment_views(
+    all: Vec<Comment>,
+    card: &Card,
+    user: i64,
+    draft: &mut Option<CommentDraft>,
+) -> Vec<CommentView> {
+    let can_write = card.board.space.role >= Role::Write;
+    let view = |m: Comment| {
+        let author = m.author.as_ref().map(|p| p.id);
+        let own = can_write && author == Some(user);
+        CommentView {
+            form: own.then(|| {
+                draft
+                    .take_if(|d| d.id == Some(m.id))
+                    .unwrap_or_else(|| CommentDraft {
+                        id: Some(m.id),
+                        body: m.body.clone(),
+                        error: None,
+                    })
+            }),
+            can_delete: can_write && comments::may_delete(card, author, user),
+            id: m.id,
+            author: m.author,
+            when: token::format_utc(m.created_at),
+            edited: m.edited_at.map(token::format_utc),
+            html: markdown::render(&m.body),
+        }
+    };
+    all.into_iter().map(view).collect()
 }
 
 impl CardPage {
@@ -84,7 +156,7 @@ async fn show(
     current: &Current,
     id: i64,
     notice: Option<&'static str>,
-    mut draft: Option<Draft>,
+    mut drafts: Drafts,
     status: StatusCode,
 ) -> Response {
     let Some(db) = state.store.db() else {
@@ -106,19 +178,30 @@ async fn show(
                 suggestions = tags::suggestions(c, uid)?;
             }
             let lists = boards::lists(c, card.board.id)?;
-            let rest = (cards::checks(c, id)?, tags::of_entry(c, id)?);
+            let rest = (
+                cards::checks(c, id)?,
+                tags::of_entry(c, id)?,
+                comments::of_card(c, id)?,
+            );
             Ok(Ok((card, lists, members, others, suggestions, rest)))
         })
         .await;
-    let (card, lists, members, others, suggestions, (checks, tag_list)) = match loaded {
+    let (card, lists, members, others, suggestions, (checks, tag_list, all_comments)) = match loaded
+    {
         Ok(Ok(v)) => v,
         Ok(Err(d)) => return refused(state, current, d.into(), false),
         Err(e) => return db_error(&e),
     };
     // Der neue Stand ist jetzt zu sehen, erst ab hier darf er ersetzt werden.
-    if let Some(d) = draft.as_mut().filter(|_| status == StatusCode::CONFLICT) {
+    if let Some(d) = drafts
+        .card
+        .as_mut()
+        .filter(|_| status == StatusCode::CONFLICT)
+    {
         d.stand = card.version;
     }
+    let revision = card.revision;
+    let comments = comment_views(all_comments, &card, uid, &mut drafts.comment);
     let e = &card.entry;
     pages::render_status(
         &CardPage {
@@ -131,7 +214,7 @@ async fn show(
             due: card.due.as_deref().map(german_date),
             html: markdown::render(&card.body),
             can_write: card.board.space.role >= Role::Write,
-            draft: draft.unwrap_or_else(|| Draft {
+            draft: drafts.card.unwrap_or_else(|| Draft {
                 title: e.title.clone(),
                 body: card.body.clone(),
                 stand: card.version,
@@ -146,6 +229,10 @@ async fn show(
             tags_action: format!("/eintrag/{id}/tags"),
             suggestions,
             max: cards::MAX_BODY,
+            comments,
+            new_comment: drafts.comment.unwrap_or_default(),
+            max_comment: comments::MAX_BODY,
+            live: LiveView::new(format!("/karte/{id}/live"), revision),
             notice,
         },
         status,
@@ -165,7 +252,15 @@ pub async fn page(
         Some("tags") => Some("Tags gespeichert."),
         _ => None,
     };
-    show(&state, &current, id, notice, None, StatusCode::OK).await
+    show(
+        &state,
+        &current,
+        id,
+        notice,
+        Drafts::default(),
+        StatusCode::OK,
+    )
+    .await
 }
 
 /// Zurück zur Karte nach einer Änderung.
@@ -227,7 +322,11 @@ pub async fn save(
         stand: f.stand,
         error: Some(error),
     };
-    show(&state, &current, id, None, Some(draft), status).await
+    let drafts = Drafts {
+        card: Some(draft),
+        ..Drafts::default()
+    };
+    show(&state, &current, id, None, drafts, status).await
 }
 
 /// Formular: Termin.
@@ -422,6 +521,115 @@ pub async fn delete_check(
         move |c, uid| cards::change_check(c, uid, id, check, CheckChange::Delete),
     );
     back(id, res.await, "#checkliste")
+}
+
+/// Formular: Text eines Kommentars.
+#[derive(Debug, Deserialize)]
+pub struct CommentForm {
+    csrf: String,
+    body: String,
+}
+
+/// Speichert einen neuen Kommentar oder ändert den eigenen Kommentar `comment`.
+/// Geht das nicht, bleibt der Text im Formular stehen.
+async fn store_comment(
+    state: &AppState,
+    current: &Current,
+    id: i64,
+    comment: Option<i64>,
+    f: CommentForm,
+) -> Response {
+    if !current.csrf_ok(&f.csrf) {
+        return pages::csrf_failed(state);
+    }
+    let Some(db) = state.store.db() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let uid = current.user.id;
+    let (body, new_body) = (f.body.clone(), f.body.clone());
+    let res = notiz::store_sized(
+        &db,
+        uid,
+        move |c| match comment {
+            Some(m) => comments::growth(c, uid, id, m, &new_body),
+            None => Ok(Usage {
+                bytes: new_body.len() as u64,
+                entries: 0,
+            }),
+        },
+        move |c| match comment {
+            Some(m) => comments::edit(c, uid, id, m, &body),
+            None => comments::add(c, uid, id, &body),
+        },
+    );
+    let error = match res.await {
+        Ok(Ok(Ok(()))) => {
+            let at = comment.map_or_else(|| "kommentare".into(), |m| format!("kommentar-{m}"));
+            return done(false, &format!("/karte/{id}#{at}"));
+        }
+        // Speicherplatz voll oder Eingabe ungültig.
+        Ok(Err(m) | Ok(Err(Refused::No(m)))) => m,
+        Ok(Ok(Err(denied))) => return refused(state, current, denied, false),
+        Err(e) => return db_error(&e),
+    };
+    let drafts = Drafts {
+        comment: Some(CommentDraft {
+            id: comment,
+            body: f.body.chars().take(comments::MAX_BODY).collect(),
+            error: Some(error),
+        }),
+        ..Drafts::default()
+    };
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    show(state, current, id, None, drafts, status).await
+}
+
+/// Kommentar schreiben.
+pub async fn add_comment(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Path(id): Path<i64>,
+    Form(f): Form<CommentForm>,
+) -> Response {
+    store_comment(&state, &current, id, None, f).await
+}
+
+/// Eigenen Kommentar ändern.
+pub async fn edit_comment(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Path((id, comment)): Path<(i64, i64)>,
+    Form(f): Form<CommentForm>,
+) -> Response {
+    store_comment(&state, &current, id, Some(comment), f).await
+}
+
+/// Kommentar löschen.
+pub async fn delete_comment(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Path((id, comment)): Path<(i64, i64)>,
+    Form(f): Form<DeleteForm>,
+) -> Response {
+    let confirmed = f.confirmed();
+    let res = change(
+        &state,
+        &current,
+        &f.csrf,
+        false,
+        Cost::default(),
+        move |c, uid| {
+            if !confirmed {
+                return Ok(Err(Refused::No(CONFIRM)));
+            }
+            comments::delete(c, uid, id, comment)
+        },
+    )
+    .await;
+    if res.is_ok() {
+        tracing::info!(card = id, comment, by = %current.user.username, "Kommentar gelöscht");
+    }
+    back(id, res, "#kommentare")
 }
 
 /// Karte löschen.

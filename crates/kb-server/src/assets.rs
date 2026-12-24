@@ -44,6 +44,11 @@ const ASSETS: &[Asset] = &[
         body: include_bytes!("../assets/board.js"),
     },
     Asset {
+        name: "live.js",
+        mime: "text/javascript; charset=utf-8",
+        body: include_bytes!("../assets/live.js"),
+    },
+    Asset {
         name: "sortable.min.js",
         mime: "text/javascript; charset=utf-8",
         body: include_bytes!("../assets/vendor/sortable-1.15.7.min.js"),

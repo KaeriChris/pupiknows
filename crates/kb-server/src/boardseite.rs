@@ -20,6 +20,7 @@ use crate::{
     cards::{self, Row},
     db::DbError,
     eintrag::space_label,
+    live::LiveView,
     notiz::{self, DeleteForm, NewQuery, Notice, Target},
     pages::{self, Layout},
     session::Current,
@@ -68,6 +69,7 @@ struct BoardPage {
     space_name: String,
     lists: Vec<ListView>,
     can_write: bool,
+    live: LiveView,
     notice: Option<&'static str>,
 }
 
@@ -285,6 +287,7 @@ pub async fn page(
             space_name: space_label(board.space.is_private(), &board.space.name),
             lists: list_views(lists, cards),
             can_write: board.space.role >= Role::Write,
+            live: LiveView::new(format!("/board/{id}/live"), board.revision),
             notice: (q.ok.as_deref() == Some("karte-weg")).then_some("Karte gelöscht."),
         },
         StatusCode::OK,

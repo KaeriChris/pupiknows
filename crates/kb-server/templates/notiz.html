@@ -10,6 +10,8 @@
 {%- if let Some(m) = error %}
 <p class="alert" role="alert">{{ m }}</p>
 {%- endif %}
+{%- let l = live %}
+{% include "live.html" %}
 <section class="card">
   {#- Nur Bausteine aus der Erlaubnisliste (markdown.rs); htmx bleibt hier aus. -#}
   <div class="note-body" hx-disable>{{ html|safe }}</div>

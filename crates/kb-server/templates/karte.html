@@ -10,6 +10,8 @@
 {%- if let Some(m) = draft.error %}
 <p class="alert" role="alert">{{ m }}</p>
 {%- endif %}
+{%- let l = live %}
+{% include "live.html" %}
 <div class="split">
 <div>
 <section class="card">
@@ -21,8 +23,8 @@
   <div class="note-body" hx-disable>{{ html|safe }}</div>
   {%- endif %}
   {%- if can_write %}
-  <details class="more"{% if draft.error.is_some() %} open{% endif %}><summary>Titel und Beschreibung bearbeiten</summary>
-    <form method="post" action="/karte/{{ id }}" class="stack">
+  <details class="more" data-live-edit{% if draft.error.is_some() %} open{% endif %}><summary>Titel und Beschreibung bearbeiten</summary>
+    <form method="post" action="/karte/{{ id }}" class="stack"{% if draft.error.is_some() %} data-unsaved{% endif %}>
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="stand" value="{{ draft.stand }}">
       <label>Titel
@@ -71,6 +73,62 @@
   {%- endif %}
 </section>
 {% include "tags_card.html" %}
+
+<section class="card" id="kommentare">
+  <h2>Kommentare{% if !comments.is_empty() %} <span class="badge">{{ comments.len() }}</span>{% endif %}</h2>
+  {%- if comments.is_empty() %}
+  <p class="hint">Noch keine Kommentare.</p>
+  {%- else %}
+  <ol class="comments">
+    {%- for m in comments %}
+    <li id="kommentar-{{ m.id }}">
+      <p class="comment-head">
+        {%- if let Some(p) = m.author %}{% include "person.html" %} <strong>{{ p.name }}</strong>{% else %}<strong>Gelöschtes Konto</strong>{% endif %}
+        <span class="hint">{{ m.when }}{% if let Some(e) = m.edited %} · geändert {{ e }}{% endif %}</span>
+      </p>
+      <div class="note-body" hx-disable>{{ m.html|safe }}</div>
+      {%- if let Some(d) = m.form %}
+      <details class="more"{% if d.error.is_some() %} open{% endif %}><summary>Bearbeiten</summary>
+        {%- if let Some(e) = d.error %}
+        <p class="alert" role="alert">{{ e }}</p>
+        {%- endif %}
+        <form method="post" action="/karte/{{ id }}/kommentare/{{ m.id }}" class="stack"{% if d.error.is_some() %} data-unsaved{% endif %}>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label>Kommentar (Markdown)
+            <textarea name="body" rows="4" maxlength="{{ max_comment }}" required>
+{# Der Browser verwirft den ersten Zeilenumbruch im Feld. #}{{ d.body }}</textarea>
+          </label>
+          <button type="submit" class="btn-quiet">Speichern</button>
+        </form>
+      </details>
+      {%- endif %}
+      {%- if m.can_delete %}
+      <details class="more"><summary>Löschen</summary>
+        <form method="post" action="/karte/{{ id }}/kommentare/{{ m.id }}/loeschen" class="stack">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label class="check"><input type="checkbox" name="confirm" value="ja" required> Ja, diesen Kommentar löschen</label>
+          <button type="submit" class="btn-danger">Löschen</button>
+        </form>
+      </details>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ol>
+  {%- endif %}
+  {%- if can_write %}
+  <form method="post" action="/karte/{{ id }}/kommentare" class="stack" id="neuer-kommentar"{% if new_comment.error.is_some() %} data-unsaved{% endif %}>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {%- if let Some(e) = new_comment.error %}
+    <p class="alert" role="alert">{{ e }}</p>
+    {%- endif %}
+    <label>Neuer Kommentar (Markdown)
+      <textarea name="body" rows="3" maxlength="{{ max_comment }}" required>
+{# Der Browser verwirft den ersten Zeilenumbruch im Feld. #}{{ new_comment.body }}</textarea>
+    </label>
+    <button type="submit" class="btn">Kommentieren</button>
+  </form>
+  {%- endif %}
+</section>
 </div>
 
 <div>

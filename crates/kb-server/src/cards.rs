@@ -54,6 +54,8 @@ pub struct Card {
     pub version: i64,
     /// Markdown.
     pub body: String,
+    /// Zählt jede Änderung an der Karte.
+    pub revision: i64,
 }
 
 /// Überfällig ist eine offene Karte ab dem Tag nach dem Termin (UTC).
@@ -74,7 +76,8 @@ pub fn get(
     let row = c
         .query_row(
             &format!(
-                "SELECT l.board_id, k.list_id, k.due_date, {OVERDUE}, k.done_at, k.version, k.body \
+                "SELECT l.board_id, k.list_id, k.due_date, {OVERDUE}, k.done_at, k.version, k.body, \
+                        k.revision \
                  FROM cards k JOIN board_lists l ON l.id = k.list_id WHERE k.entry_id = ?1"
             ),
             [id],
@@ -87,11 +90,12 @@ pub fn get(
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ))
             },
         )
         .optional()?;
-    let Some((board, list_id, due, overdue, done_at, version, body)) = row else {
+    let Some((board, list_id, due, overdue, done_at, version, body, revision)) = row else {
         return Ok(Err(Denied::NotFound));
     };
     Ok(boards::get(c, user, board, need)?.map(|board| Card {
@@ -103,6 +107,7 @@ pub fn get(
         done_at,
         version,
         body,
+        revision,
     }))
 }
 
@@ -217,7 +222,7 @@ pub fn update(
 }
 
 /// Führt `f` an einer Karte aus, die `user` ändern darf.
-fn change(
+pub fn change(
     c: &mut Connection,
     user: i64,
     id: i64,
@@ -346,10 +351,10 @@ impl Person {
     }
 }
 
-const PERSON_COLS: &str =
+pub const PERSON_COLS: &str =
     "u.id, u.display_name, (SELECT updated_at FROM avatars v WHERE v.user_id = u.id)";
 
-fn person(r: &rusqlite::Row<'_>) -> rusqlite::Result<Person> {
+pub fn person(r: &rusqlite::Row<'_>) -> rusqlite::Result<Person> {
     Ok(Person {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -514,6 +519,8 @@ pub struct Row {
     pub checked: i64,
     /// Punkte insgesamt.
     pub checks: i64,
+    /// Kommentare.
+    pub comments: i64,
     /// Tags.
     pub tags: Vec<String>,
     /// Zuständige.
@@ -547,7 +554,8 @@ pub fn on_board(c: &Connection, board: i64) -> Result<Vec<Row>, DbError> {
         "SELECT k.entry_id, k.list_id, e.title, k.due_date, {OVERDUE}, k.done_at IS NOT NULL, \
                 k.body <> '', \
                 (SELECT count(*) FROM card_checks x WHERE x.card_id = k.entry_id AND x.done = 1), \
-                (SELECT count(*) FROM card_checks x WHERE x.card_id = k.entry_id) \
+                (SELECT count(*) FROM card_checks x WHERE x.card_id = k.entry_id), \
+                (SELECT count(*) FROM card_comments x WHERE x.card_id = k.entry_id) \
          FROM {CARDS} JOIN entries e ON e.id = k.entry_id \
          ORDER BY k.list_id, k.position, k.entry_id"
     ))?;
@@ -563,6 +571,7 @@ pub fn on_board(c: &Connection, board: i64) -> Result<Vec<Row>, DbError> {
             has_body: r.get(6)?,
             checked: r.get(7)?,
             checks: r.get(8)?,
+            comments: r.get(9)?,
             tags: tags.remove(&id).unwrap_or_default(),
             members: members.remove(&id).unwrap_or_default(),
         })
@@ -571,7 +580,7 @@ pub fn on_board(c: &Connection, board: i64) -> Result<Vec<Row>, DbError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         boards::{LIST_CHANGED, List},
@@ -583,18 +592,18 @@ mod tests {
         users,
     };
 
-    struct World {
-        anna: i64,
-        bob: i64,
-        eve: i64,
-        space: i64,
-        board: i64,
+    pub(crate) struct World {
+        pub anna: i64,
+        pub bob: i64,
+        pub eve: i64,
+        pub space: i64,
+        pub board: i64,
         /// Offen, In Arbeit, Erledigt.
-        lists: Vec<i64>,
+        pub lists: Vec<i64>,
     }
 
     /// Anna verwaltet den Bereich, Bob liest mit, Eve gehört nicht dazu.
-    async fn with_board(
+    pub(crate) async fn with_board(
         f: impl FnOnce(&mut Connection, World) -> Result<(), DbError> + Send + 'static,
     ) {
         let dir = tempfile::tempdir().unwrap();
@@ -622,7 +631,7 @@ mod tests {
         .unwrap();
     }
 
-    fn card(c: &mut Connection, w: &World, list: usize, title: &str) -> i64 {
+    pub(crate) fn card(c: &mut Connection, w: &World, list: usize, title: &str) -> i64 {
         create(c, w.anna, w.lists[list], title).unwrap().unwrap().1
     }
 
@@ -778,6 +787,8 @@ mod tests {
                 let k = create(c, w.anna, list, "Karte").unwrap().unwrap().1;
                 update(c, w.anna, k, 1, "Karte", "Text").unwrap().unwrap();
                 add_check(c, w.anna, k, "Punkt").unwrap().unwrap();
+                crate::comments::add(c, w.anna, k, "eins").unwrap().unwrap();
+                crate::comments::add(c, w.anna, k, "zwei").unwrap().unwrap();
                 assign(c, w.anna, k, w.bob, true).unwrap().unwrap();
                 crate::tags::add_all(c, k, &["t".into()]).unwrap();
                 k
@@ -787,6 +798,7 @@ mod tests {
                     "entries",
                     "cards",
                     "card_checks",
+                    "card_comments",
                     "card_members",
                     "entry_tags",
                 ] {

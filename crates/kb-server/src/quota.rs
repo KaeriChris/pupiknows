@@ -2,8 +2,7 @@
 //!
 //! Gezählt wird, was ein Konto angelegt hat, in allen Bereichen: Dateien mit
 //! ihrer Größe, jede gespeicherte Fassung einer Notiz, dazu Karten mit
-//! Beschreibung und Checkliste. Gleiche Dateien
-//! zählen bei jedem Eintrag voll, obwohl sie nur einmal auf der Platte liegen:
+//! Beschreibung, Checkliste und Kommentaren. Gleiche Dateien zählen bei jedem Eintrag voll, obwohl sie nur einmal auf der Platte liegen:
 //! Sonst verriete der Verbrauch, ob eine Datei anderswo schon vorhanden ist.
 //! Bereiche, in denen das Konto nicht mehr schreiben darf, zählen nicht mit:
 //! Dort könnte es nichts löschen und käme nie wieder unter die Grenze.
@@ -187,6 +186,15 @@ fn checks_sql() -> String {
     )
 }
 
+/// Größe aller Kommentare eines Kontos.
+fn comments_sql() -> String {
+    format!(
+        "SELECT coalesce(sum(octet_length(k.body)), 0) FROM card_comments k \
+         JOIN entries e ON e.id = k.card_id \
+         WHERE k.author = ?1 AND e.space_id IN ({WRITABLE_IDS_SQL})"
+    )
+}
+
 /// Verbrauch eines Kontos.
 pub fn usage(c: &Connection, user: i64) -> Result<Usage, DbError> {
     let (entries, files): (i64, i64) = c.query_row(
@@ -199,7 +207,7 @@ pub fn usage(c: &Connection, user: i64) -> Result<Usage, DbError> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut bytes = files.unsigned_abs();
-    for sql in [notes_sql(), cards_sql(), checks_sql()] {
+    for sql in [notes_sql(), cards_sql(), checks_sql(), comments_sql()] {
         let text: i64 = c.query_row(&sql, [user], |r| r.get(0))?;
         bytes = bytes.saturating_add(text.unsigned_abs());
     }
@@ -340,6 +348,7 @@ mod tests {
             (notes_sql(), "note_versions_by_user"),
             (cards_sql(), "cards_by_user"),
             (checks_sql(), "card_checks_by_user"),
+            (comments_sql(), "card_comments_by_user"),
         ] {
             let plan = db
                 .call(move |c| {

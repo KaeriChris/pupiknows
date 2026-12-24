@@ -405,6 +405,9 @@ details.menu[open] > .menu-body {
 /* Beschreibungen */
 .note { white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* Hinweise der Live-Aktualisierung */
+.live > p { margin: 0 0 var(--s4); padding: var(--s2) var(--s3); border-left: 3px solid var(--accent); background: var(--bg-soft); border-radius: var(--radius-s); }
+
 /* Notizen */
 .note-editor { min-height: 16rem; }
 .note-body { overflow-wrap: anywhere; line-height: 1.6; }
@@ -453,6 +456,10 @@ main:has(> .board) { width: 100%; }
 .board-list > .more > summary { color: var(--fg-muted); font-size: var(--t-small); }
 
 /* Checkliste einer Karte */
+.comments { list-style: none; margin: 0 0 var(--s4); padding: 0; }
+.comments > li { padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.comments > li:first-child { border-top: 0; padding-top: 0; }
+.comment-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); margin: 0 0 var(--s2); overflow-wrap: anywhere; }
 .check-list { list-style: none; margin: 0; padding: 0; }
 .check-list > li { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s2); border-top: 1px solid var(--line); }
 .check-list > li:first-child { border-top: 0; }
