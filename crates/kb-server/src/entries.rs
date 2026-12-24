@@ -10,11 +10,13 @@
 //! Datei woanders schon liegt, bleibt unsichtbar (gespeichert wird sie trotzdem
 //! nur einmal).
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio::io::AsyncRead;
 
 use crate::{
-    blobs::{BlobError, Stored},
+    blobs::{BlobError, Guard, Stored},
     db::{Db, DbError},
     folders::{self, Refusal},
     quota::{self, Full, Quota, Usage},
@@ -414,7 +416,9 @@ pub fn insert_file(
     // Nur saubere Medientypen speichern, alles andere bleibt „unbekannt“.
     let media_type = f.media_type.as_deref().filter(|t| valid_media_type(t));
     tx.execute(
-        "INSERT INTO blobs (name, sha256, size, created_at) VALUES (?1, ?2, ?3, ?4) \
+        "INSERT INTO blobs (id, name, sha256, size, created_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'blobs'), \
+         ?1, ?2, ?3, ?4) \
          ON CONFLICT (name) DO NOTHING",
         params![s.name.as_slice(), s.sha256.as_slice(), size, now],
     )?;
@@ -476,10 +480,11 @@ pub fn insert_file(
         ),
     };
     tx.execute(
-        "INSERT INTO entries (space_id, kind, title, blob_id, file_name, media_type, \
+        "INSERT INTO entries (id, space_id, kind, title, blob_id, file_name, media_type, \
          created_by, created_at, updated_at, doc_type_id, doc_date, folder_id, \
          filed_at, secret, sender, note, parent_id, parts_done, content_search) \
-         VALUES (?1, 'file', ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'entries'), \
+         ?1, 'file', ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, \
          ?15, ?16, ?17)",
         params![
             f.space_id,
@@ -647,12 +652,13 @@ pub fn get(
     })
 }
 
-/// Ein Eintrag, den `user` ändern darf und der einen eigenen Platz in der
-/// Ablage hat. Karten haben keinen: Sie liegen auf ihrem Board.
-fn get_fileable(c: &Connection, user: i64, id: i64) -> Result<Result<Entry, Denied>, DbError> {
+/// Eine Datei, die `user` ändern darf. Notizen und Karten haben eigene Wege:
+/// Zu ihnen gehört mehr als der Eintrag (Versionen, Platz auf dem Board).
+fn get_file(c: &Connection, user: i64, id: i64) -> Result<Result<Entry, Denied>, DbError> {
     Ok(match get(c, user, id, Role::Write)? {
-        Ok(e) if e.kind == Kind::Card => Err(Denied::NotFound),
-        r => r,
+        Ok(e) if e.kind == Kind::File => Ok(e),
+        Ok(_) => Err(Denied::NotFound),
+        Err(d) => Err(d),
     })
 }
 
@@ -720,7 +726,7 @@ pub fn query(
     Ok(out)
 }
 
-/// Verschiebt einen Eintrag in einen anderen Bereich (braucht „Schreiben“ in
+/// Verschiebt eine Datei in einen anderen Bereich (braucht „Schreiben“ in
 /// beiden). Die Regeln des Zielbereichs laufen dabei nicht.
 pub fn move_to(
     c: &mut Connection,
@@ -729,7 +735,7 @@ pub fn move_to(
     target: i64,
 ) -> Result<Result<(), Denied>, DbError> {
     let tx = c.transaction()?;
-    let e = match get_fileable(&tx, user, id)? {
+    let e = match get_file(&tx, user, id)? {
         Ok(e) => e,
         Err(d) => return Ok(Err(d)),
     };
@@ -766,10 +772,8 @@ pub fn rename(
     title: &str,
 ) -> Result<Result<(), Denied>, DbError> {
     let tx = c.transaction()?;
-    match get(&tx, user, id, Role::Write)? {
-        Ok(e) if e.kind == Kind::File => {}
-        Ok(_) => return Ok(Err(Denied::NotFound)),
-        Err(d) => return Ok(Err(d)),
+    if let Err(d) = get_file(&tx, user, id)? {
+        return Ok(Err(d));
     }
     tx.execute(
         "UPDATE entries SET title = ?2, updated_at = ?3 WHERE id = ?1",
@@ -791,7 +795,7 @@ pub fn classify(
     d: &Details,
 ) -> Result<folders::Outcome<()>, DbError> {
     let tx = c.transaction()?;
-    let e = match get_fileable(&tx, user, id)? {
+    let e = match get_file(&tx, user, id)? {
         Ok(e) => e,
         Err(d) => return Ok(Err(d)),
     };
@@ -887,7 +891,7 @@ pub fn move_to_folder(
     folder: Option<i64>,
 ) -> Result<folders::Outcome<()>, DbError> {
     let tx = c.transaction()?;
-    let e = match get_fileable(&tx, user, id)? {
+    let e = match get_file(&tx, user, id)? {
         Ok(e) => e,
         Err(d) => return Ok(Err(d)),
     };
@@ -913,7 +917,7 @@ pub fn move_to_fixed(
     id: i64,
 ) -> Result<folders::Outcome<()>, DbError> {
     let tx = c.transaction()?;
-    let e = match get_fileable(&tx, user, id)? {
+    let e = match get_file(&tx, user, id)? {
         Ok(e) => e,
         Err(d) => return Ok(Err(d)),
     };
@@ -951,11 +955,11 @@ pub fn in_folder(
         .collect())
 }
 
-/// Löscht einen Eintrag (braucht „Schreiben“). Die Datei räumt
+/// Löscht den Eintrag einer Datei (braucht „Schreiben“). Die Datei selbst räumt
 /// [`collect_garbage`] weg, sobald kein Eintrag sie mehr nutzt.
 pub fn delete(c: &mut Connection, user: i64, id: i64) -> Result<Result<(), Denied>, DbError> {
     let tx = c.transaction()?;
-    if let Err(d) = get(&tx, user, id, Role::Write)? {
+    if let Err(d) = get_file(&tx, user, id)? {
         return Ok(Err(d));
     }
     // Den Text einer Datei löscht ein Trigger, wenn ihn kein Eintrag mehr
@@ -965,22 +969,50 @@ pub fn delete(c: &mut Connection, user: i64, id: i64) -> Result<Result<(), Denie
     Ok(Ok(()))
 }
 
-/// Entfernt Blobs ohne Eintrag aus der DB und liefert ihre Namen.
+fn names(rows: Vec<Vec<u8>>) -> impl Iterator<Item = [u8; 32]> {
+    rows.into_iter().filter_map(|n| n.try_into().ok())
+}
+
+/// Entfernt Blobs ohne Eintrag aus der DB und liefert ihre Namen. Bis die Dateien
+/// weg sind, stehen sie in `blob_removals`.
 fn take_orphans(c: &mut Connection) -> Result<Vec<[u8; 32]>, DbError> {
     let tx = c.transaction()?;
-    let names = {
+    let gone = {
         let mut stmt = tx.prepare(
             "DELETE FROM blobs WHERE NOT EXISTS \
              (SELECT 1 FROM entries e WHERE e.blob_id = blobs.id) RETURNING name",
         )?;
-        let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
-        rows.collect::<Result<Vec<_>, _>>()?
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        names(rows.collect::<Result<_, _>>()?).collect::<Vec<_>>()
     };
+    for n in &gone {
+        tx.execute(
+            "INSERT INTO blob_removals (name, remove_after) VALUES (?1, ?2) \
+             ON CONFLICT (name) DO UPDATE SET remove_after = excluded.remove_after",
+            params![n.as_slice(), token::now()],
+        )?;
+    }
     tx.commit()?;
-    Ok(names
-        .into_iter()
-        .filter_map(|n| n.try_into().ok())
-        .collect())
+    Ok(gone)
+}
+
+/// Löscht Dateien aus der Ablage und streicht sie aus `blob_removals`.
+async fn remove_files(db: &Db, guard: &Guard<'_>, gone: Vec<[u8; 32]>) -> Result<(), StoreError> {
+    if gone.is_empty() {
+        return Ok(());
+    }
+    for n in &gone {
+        db.blobs().remove(guard, n).await?;
+    }
+    db.call(move |c| {
+        let tx = c.transaction()?;
+        for n in &gone {
+            tx.execute("DELETE FROM blob_removals WHERE name = ?1", [n.as_slice()])?;
+        }
+        Ok(tx.commit()?)
+    })
+    .await?;
+    Ok(())
 }
 
 /// Räumt im Hintergrund auf; Fehler landen im Log.
@@ -1001,36 +1033,78 @@ pub async fn collect_garbage(db: &Db) -> Result<usize, StoreError> {
     if blobs.held(&guard) {
         return Ok(0);
     }
-    let names = db.call(take_orphans).await?;
-    for n in &names {
-        blobs.remove(&guard, n).await?;
-    }
-    Ok(names.len())
+    let gone = db.call(take_orphans).await?;
+    let n = gone.len();
+    remove_files(db, &guard, gone).await?;
+    Ok(n)
 }
 
-/// Beim Start: verwaiste Blobs in der DB und Dateien ohne DB-Zeile entfernen
-/// (z. B. nach einem Absturz zwischen DB und Dateisystem).
-pub async fn sweep(db: &Db) -> Result<usize, StoreError> {
-    let mut removed = collect_garbage(db).await?;
+/// So lange bleiben Dateien liegen, die die Datenbank nicht kennt. Fehlen sie nur,
+/// weil jemand eine ältere Datenbank zurückgelegt hat, ist bis dahin Zeit, die
+/// neuere wiederzuholen.
+const KEEP_UNKNOWN: i64 = 30 * 24 * 60 * 60;
+
+/// Ergebnis von [`sweep`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Swept {
+    /// Gelöschte Dateien.
+    pub removed: usize,
+    /// Unbekannte Dateien, deren Frist noch läuft.
+    pub waiting: usize,
+}
+
+/// Merkt unbekannte Dateien vor und liefert die fälligen sowie die Zahl der
+/// übrigen.
+fn plan_removals(
+    c: &mut Connection,
+    on_disk: &[[u8; 32]],
+    now: i64,
+) -> Result<(Vec<[u8; 32]>, usize), DbError> {
+    let tx = c.transaction()?;
+    let read = |sql: &str| -> Result<HashSet<[u8; 32]>, DbError> {
+        let mut stmt = tx.prepare(sql)?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(names(rows.collect::<Result<_, _>>()?).collect())
+    };
+    let known = read("SELECT name FROM blobs")?;
+    let unknown: HashSet<_> = on_disk.iter().filter(|n| !known.contains(*n)).collect();
+    // Wieder bekannt oder schon weg: nichts mehr zu tun.
+    for n in read("SELECT name FROM blob_removals")? {
+        if !unknown.contains(&n) {
+            tx.execute("DELETE FROM blob_removals WHERE name = ?1", [n.as_slice()])?;
+        }
+    }
+    for n in &unknown {
+        tx.execute(
+            "INSERT INTO blob_removals (name, remove_after) VALUES (?1, ?2) \
+             ON CONFLICT (name) DO NOTHING",
+            params![n.as_slice(), now + KEEP_UNKNOWN],
+        )?;
+    }
+    let due = {
+        let mut stmt = tx.prepare("SELECT name FROM blob_removals WHERE remove_after <= ?1")?;
+        let rows = stmt.query_map([now], |r| r.get(0))?;
+        names(rows.collect::<Result<_, _>>()?).collect::<Vec<_>>()
+    };
+    tx.commit()?;
+    let waiting = unknown.len() - due.len();
+    Ok((due, waiting))
+}
+
+/// Beim Start: verwaiste Blobs entfernen und angefangenes Löschen zu Ende bringen
+/// (z. B. nach einem Absturz zwischen DB und Dateisystem). Dateien ohne DB-Zeile
+/// verschwinden erst nach [`KEEP_UNKNOWN`].
+pub async fn sweep(db: &Db) -> Result<Swept, StoreError> {
+    let orphans = collect_garbage(db).await?;
     let blobs = db.blobs();
     let guard = blobs.lock().await;
-    let known: std::collections::HashSet<[u8; 32]> = db
-        .call(|c| {
-            let mut stmt = c.prepare("SELECT name FROM blobs")?;
-            let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
-            Ok(rows
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .filter_map(|n| n.try_into().ok())
-                .collect())
-        })
-        .await?;
     let on_disk = blobs.names_on_disk().await.map_err(BlobError::from)?;
-    for n in on_disk.iter().filter(|n| !known.contains(*n)) {
-        blobs.remove(&guard, n).await?;
-        removed += 1;
-    }
-    Ok(removed)
+    let (due, waiting) = db
+        .call(move |c| plan_removals(c, &on_disk, token::now()))
+        .await?;
+    let removed = orphans + due.len();
+    remove_files(db, &guard, due).await?;
+    Ok(Swept { removed, waiting })
 }
 
 #[cfg(test)]
@@ -1786,14 +1860,255 @@ mod tests {
         db.call(move |c| users::delete(c, w.anna)).await.unwrap();
         assert_eq!(collect_garbage(&db).await.unwrap(), 1);
         assert!(db.blobs().names_on_disk().await.unwrap().is_empty());
-        // Datei ohne DB-Zeile (Absturz) räumt sweep weg.
-        let p = db.blobs().write(&b"lose"[..], 100).await.unwrap();
-        {
-            let g = db.blobs().lock().await;
-            db.blobs().finish(&g, p).await.unwrap();
-        }
-        assert_eq!(sweep(&db).await.unwrap(), 1);
+        // Nichts mehr zu löschen vorgemerkt.
+        assert_eq!(removals(&db).await, 0);
+    }
+
+    /// Eine Datei ohne DB-Zeile, wie nach einem Absturz oder wenn die Datenbank
+    /// älter ist als die Datei.
+    async fn stray(db: &Db, data: &'static [u8]) -> Stored {
+        let p = db.blobs().write(data, 100).await.unwrap();
+        let g = db.blobs().lock().await;
+        db.blobs().finish(&g, p).await.unwrap().0
+    }
+
+    async fn removals(db: &Db) -> i64 {
+        db.call(|c| Ok(c.query_row("SELECT count(*) FROM blob_removals", [], |r| r.get(0))?))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn unknown_files_stay_for_a_while() {
+        let (_d, db) = setup();
+        let s = stray(&db, b"lose").await;
+        let waiting = Swept {
+            removed: 0,
+            waiting: 1,
+        };
+        assert_eq!(sweep(&db).await.unwrap(), waiting);
+        // Die Frist läuft ab dem ersten Fund, nicht ab jedem Start neu.
+        db.call(|c| {
+            Ok(c.execute(
+                "UPDATE blob_removals SET remove_after = remove_after - 60",
+                [],
+            )?)
+        })
+        .await
+        .unwrap();
+        assert_eq!(sweep(&db).await.unwrap(), waiting);
+        let left = db
+            .call(|c| {
+                let after: i64 =
+                    c.query_row("SELECT remove_after FROM blob_removals", [], |r| r.get(0))?;
+                Ok(after - token::now())
+            })
+            .await
+            .unwrap();
+        assert!(left <= KEEP_UNKNOWN - 60, "{left}");
+        db.call(|c| Ok(c.execute("UPDATE blob_removals SET remove_after = 0", [])?))
+            .await
+            .unwrap();
+        let done = Swept {
+            removed: 1,
+            waiting: 0,
+        };
+        assert_eq!(sweep(&db).await.unwrap(), done);
+        assert!(!db.blobs().names_on_disk().await.unwrap().contains(&s.name));
+        assert_eq!(removals(&db).await, 0);
+    }
+
+    #[tokio::test]
+    async fn interrupted_deletion_is_finished_at_the_next_start() {
+        let (_d, db) = setup();
+        let w = world(&db).await;
+        let a = store_file(&db, w.anna, file(w.shared, "a"), &b"eins"[..], 100)
+            .await
+            .unwrap()
+            .unwrap();
+        db.call(move |c| delete(c, w.anna, a.id))
+            .await
+            .unwrap()
+            .unwrap();
+        // Absturz, nachdem die DB-Zeile weg ist, aber bevor die Datei es ist.
+        assert_eq!(db.call(take_orphans).await.unwrap().len(), 1);
+        assert_eq!(db.blobs().names_on_disk().await.unwrap().len(), 1);
+        assert_eq!(sweep(&db).await.unwrap().removed, 1);
         assert!(db.blobs().names_on_disk().await.unwrap().is_empty());
+        assert_eq!(removals(&db).await, 0);
+    }
+
+    /// Ältere Datenbank zurückgelegt, gestartet, neuere wieder zurück: Keine Datei
+    /// darf dabei verloren gehen.
+    #[tokio::test]
+    async fn an_older_database_does_not_cost_newer_files() {
+        let (dir, db) = setup();
+        let w = world(&db).await;
+        let put = async |db: &Db, title: &str, data: &'static [u8]| {
+            store_file(db, w.anna, file(w.shared, title), data, 100)
+                .await
+                .unwrap()
+                .unwrap()
+                .id
+        };
+        let path = crate::db::db_path(dir.path());
+        let reopen = || Db::open(dir.path(), &MasterKey::from_derived(&[8; 32])).unwrap();
+        let flush = |c: &mut Connection| {
+            crate::db::flush_deleted(c);
+            Ok(())
+        };
+        put(&db, "alt", b"alt").await;
+        db.call(flush).await.unwrap();
+        let old = std::fs::read(&path).unwrap();
+        let id = put(&db, "neu", b"neu").await;
+        db.call(flush).await.unwrap();
+        let new = std::fs::read(&path).unwrap();
+        drop(db);
+
+        std::fs::write(&path, old).unwrap();
+        let db = reopen();
+        let swept = sweep(&db).await.unwrap();
+        assert_eq!((swept.removed, swept.waiting), (0, 1));
+        db.call(flush).await.unwrap();
+        drop(db);
+
+        std::fs::write(&path, new).unwrap();
+        let db = reopen();
+        let swept = sweep(&db).await.unwrap();
+        assert_eq!((swept.removed, swept.waiting), (0, 0));
+        let e = db
+            .call(move |c| get(c, w.anna, id, Role::Read))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(db.blobs().read_all(&e.blob.unwrap()).await.unwrap(), b"neu");
+    }
+
+    /// Alte Formulare kennen nur die Nummer. Sie darf nie etwas Neues treffen.
+    #[tokio::test]
+    async fn numbers_are_never_reused() {
+        use crate::{boards, cards, comments, folders, notes, rules, views};
+        let (_d, db) = setup();
+        let w = world(&db).await;
+        let first = store_file(&db, w.anna, file(w.shared, "a"), &b"eins"[..], 100)
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        db.call(move |c| {
+            delete(c, w.anna, first)?.unwrap();
+            let note = notes::create(c, w.anna, w.shared, "Steuer", "wichtig")?.unwrap();
+            assert!(note > first);
+            assert_eq!(delete(c, w.anna, first)?, Err(Denied::NotFound));
+            Ok(())
+        })
+        .await
+        .unwrap();
+        // Jede Tabelle mit solchen Nummern: anlegen, löschen, wieder anlegen.
+        db.call(move |c| {
+            let (anna, space) = (w.anna, w.shared);
+            let board = boards::create(c, anna, space, "Board", &["Liste"])?.unwrap();
+            let list = boards::lists(c, board)?[0].id;
+            let card = cards::create(c, anna, list, "Karte")?.unwrap().1;
+            let leaf = folders::fixed_leaf(c, space, None, 2025, anna)?;
+            let rule = rules::Draft {
+                name: "Regel".into(),
+                enabled: true,
+                match_kind: rules::MatchKind::None,
+                pattern: String::new(),
+                file_type: None,
+                name_has: Some("strom".into()),
+                sender_has: None,
+                add_tags: vec!["t".into()],
+                doc_type: None,
+            };
+            let stored = Stored {
+                name: [1; 32],
+                sha256: [1; 32],
+                size: 1,
+            };
+            let quota = Quota::default();
+            type Make<'a> = &'a dyn Fn(&mut Connection);
+            let tables: [(&str, Make<'_>); 12] = [
+                ("users", &|c| {
+                    users::create(c, "zoe", "Zoe", "$argon2id$dummy-hash-xx", false).unwrap();
+                }),
+                ("spaces", &|c| {
+                    create_shared(c, anna, "Neu").unwrap().unwrap();
+                }),
+                ("entries", &|c| {
+                    insert_file(c, anna, &file(space, "x"), &stored, quota)
+                        .unwrap()
+                        .unwrap();
+                }),
+                ("blobs", &|c| {
+                    c.execute("DELETE FROM entries WHERE kind = 'file'", [])
+                        .unwrap();
+                    c.execute("DELETE FROM blobs", []).unwrap();
+                    insert_file(c, anna, &file(space, "x"), &stored, quota)
+                        .unwrap()
+                        .unwrap();
+                }),
+                ("doc_types", &|c| {
+                    folders::add_doc_type(c, "Quittung").unwrap().unwrap();
+                }),
+                ("folders", &|c| {
+                    folders::create_free(c, anna, space, leaf, "Haus")
+                        .unwrap()
+                        .unwrap()
+                        .unwrap();
+                }),
+                ("rules", &|c| {
+                    assert!(matches!(
+                        rules::create(c, anna, space, &rule).unwrap(),
+                        Ok(Ok(_))
+                    ));
+                }),
+                ("search_views", &|c| {
+                    assert!(views::save(c, anna, "Ansicht", "q=x").unwrap());
+                }),
+                ("boards", &|c| {
+                    boards::create(c, anna, space, "Zwei", &["x"])
+                        .unwrap()
+                        .unwrap();
+                }),
+                ("board_lists", &|c| {
+                    boards::add_list(c, anna, board, "Neu").unwrap().unwrap();
+                }),
+                ("card_checks", &|c| {
+                    cards::add_check(c, anna, card, "Punkt").unwrap().unwrap();
+                }),
+                ("card_comments", &|c| {
+                    comments::add(c, anna, card, "Hallo").unwrap().unwrap();
+                }),
+            ];
+            let covered: i64 = c.query_row("SELECT count(*) FROM last_ids", [], |r| r.get(0))?;
+            assert_eq!(usize::try_from(covered).unwrap(), tables.len());
+            for (table, make) in tables {
+                let top = |c: &Connection| -> i64 {
+                    c.query_row(&format!("SELECT max(id) FROM {table}"), [], |r| r.get(0))
+                        .unwrap()
+                };
+                make(c);
+                let before = top(c);
+                if table != "blobs" {
+                    c.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [before])?;
+                }
+                make(c);
+                assert!(top(c) > before, "{table}");
+            }
+            // Vergisst jemand die Nummer, lehnt die Datenbank eine benutzte ab.
+            c.execute("DELETE FROM search_views", [])?;
+            let forgotten = c.execute(
+                "INSERT INTO search_views (user_id, name, query, created_at) \
+                 VALUES (?1, 'a', 'q=x', 0)",
+                [anna],
+            );
+            assert!(forgotten.is_err());
+            Ok(())
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -1817,9 +2132,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.unwrap_err(), Denied::Forbidden);
-        // Die oben direkt abgelegte Datei ohne Zeile räumt sweep weg.
-        assert_eq!(sweep(&db).await.unwrap(), 1);
-        assert!(db.blobs().names_on_disk().await.unwrap().is_empty());
+        // Übrig ist nur die oben direkt abgelegte Datei.
+        assert_eq!(db.blobs().names_on_disk().await.unwrap(), [stored.name]);
     }
 
     #[tokio::test]

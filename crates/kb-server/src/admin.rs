@@ -20,6 +20,7 @@ use crate::{
     app::AppState,
     config::KeyMode,
     db::{self, Db, DbError},
+    devices,
     extract::ImageShape,
     images,
     pages::{self, Layout},
@@ -417,6 +418,7 @@ pub async fn reset_password(
             users::set_password_hash(&tx, id, &hash, true)?;
             users::require_password_change(&tx, id)?;
             session::delete_others(&tx, id, None)?;
+            devices::forget(&tx, id, None)?;
             tx.commit()?;
             Ok(())
         })

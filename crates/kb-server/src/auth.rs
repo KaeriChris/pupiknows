@@ -14,12 +14,15 @@ use zeroize::Zeroizing;
 
 use crate::{
     app::{AppState, ClientIp},
-    live,
+    bestaetigen,
+    db::{Db, DbError},
+    devices, live,
     pages::{self, Layout},
     password::{self, Verified},
     session::{self, Current, Origin},
     store::Phase,
-    throttle, users,
+    throttle::{self, Key},
+    token, users,
 };
 
 /// Pfade ohne Anmeldung, in jedem Zustand.
@@ -153,15 +156,15 @@ pub async fn gate(State(state): State<Arc<AppState>>, mut req: Request, next: Ne
             next.run(req).await
         }
         Ok(None) => {
-            let mut res = if is_live(path) {
+            // Das Cookie bleibt: Vielleicht hat eine andere Anfrage gerade ein neues
+            // bekommen (`session::confirm`), und diese hier kam noch mit dem alten.
+            if is_live(path) {
                 live::ended()
+            } else if !get && path == bestaetigen::PATH {
+                bestaetigen::again(req.uri())
             } else {
                 redirect_or(get, "/anmelden", StatusCode::UNAUTHORIZED)
-            };
-            if let Some(v) = session::clear_cookie(session::COOKIE) {
-                res.headers_mut().append(header::SET_COOKIE, v);
             }
-            res
         }
         Err(e) => {
             tracing::error!(error = %e, "Sitzung konnte nicht geprüft werden");
@@ -236,18 +239,34 @@ pub async fn login_submit(
     let layout = Layout::bare(&state);
     let raw_name: String = form.username.chars().take(64).collect();
     let name = users::normalize_username(&raw_name);
-    let ip_key = format!("ip:{ip}");
-    let user_key = format!("user:{}", name.as_deref().unwrap_or(raw_name.trim()));
-    let keys = [ip_key.as_str(), user_key.as_str()];
+    let device = devices::from_cookie(&headers);
+    let known = match known_device(&db, device, name.clone()).await {
+        Ok(k) => k,
+        Err(e) => {
+            tracing::error!(error = %e, "Anmeldung: DB-Fehler");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let account = name.as_deref().unwrap_or(raw_name.trim());
+    let user_key = Key::shared(format!("user:{account}"));
+    let client = Key::client("ip", ip);
+    let keys = match known {
+        // Nur die eigenen Versuche zählen, siehe `devices`.
+        Some(number) => vec![Key::own(format!("device:{number}"))],
+        None => [&client[..], std::slice::from_ref(&user_key)].concat(),
+    };
 
-    if let Err(wait) = state.throttle.begin(&keys) {
-        tracing::warn!(client = %ip, "Anmeldung gebremst");
-        let msg = format!(
-            "Zu viele Fehlversuche. Bitte in {} erneut versuchen.",
-            throttle::human(wait)
-        );
-        return pages::login(layout, &raw_name, Some(&msg), StatusCode::TOO_MANY_REQUESTS);
-    }
+    let begun = match state.throttle.begin(&keys) {
+        Ok(t) => t,
+        Err(wait) => {
+            tracing::warn!(client = %ip, "Anmeldung gebremst");
+            let msg = format!(
+                "Zu viele Fehlversuche. Bitte in {} erneut versuchen.",
+                throttle::human(wait)
+            );
+            return pages::login(layout, &raw_name, Some(&msg), StatusCode::TOO_MANY_REQUESTS);
+        }
+    };
 
     let lookup_name = name.clone();
     let found = match lookup_name {
@@ -300,9 +319,11 @@ pub async fn login_submit(
             );
         }
     };
-    state
-        .throttle
-        .succeeded(&[user_key.as_str()], &[ip_key.as_str()]);
+    if known.is_some() {
+        state.throttle.succeeded(begun, &keys, &[]);
+    } else {
+        state.throttle.succeeded(begun, &[user_key], &client);
+    }
 
     let new_hash = if needs_rehash {
         password::hash(form.password.clone())
@@ -332,13 +353,14 @@ pub async fn login_submit(
                 users::set_password_hash(&tx, uid, h, false)?;
             }
             // Alte Sitzung dieses Browsers verwerfen (Session Fixation, ASVS 7.2.4).
-            if let Some(raw) = old_cookie.as_deref().and_then(crate::token::unhex32) {
-                session::delete(&tx, &crate::token::sha256(&raw))?;
+            if let Some(raw) = old_cookie.as_deref().and_then(token::unhex32) {
+                session::delete(&tx, &token::sha256(&raw))?;
             }
             users::record_attempt(&tx, uid, &ip_text, true)?;
             let tok = session::create(&tx, uid, &ip_text, &ua)?;
+            let device = devices::remember(&tx, uid, device.as_ref())?;
             tx.commit()?;
-            Ok(Some(tok))
+            Ok(Some((tok, device)))
         })
         .await;
     match created {
@@ -351,15 +373,37 @@ pub async fn login_submit(
                 StatusCode::UNAUTHORIZED,
             )
         }
-        Ok(Some(tok)) => {
+        Ok(Some((tok, device))) => {
             tracing::info!(client = %ip, user = %user.username, "Anmeldung erfolgreich");
-            with_session_cookie(Redirect::to("/").into_response(), &tok, &state)
+            let res = with_session_cookie(Redirect::to("/").into_response(), &tok, &state);
+            with_device_cookie(res, &device)
         }
         Err(e) => {
             tracing::error!(error = %e, "Sitzung konnte nicht angelegt werden");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+/// Nummer des Geräts aus dem Cookie, wenn sich `name` dort schon einmal
+/// angemeldet hat.
+async fn known_device(
+    db: &Db,
+    device: Option<[u8; 32]>,
+    name: Option<String>,
+) -> Result<Option<i64>, DbError> {
+    let (Some(device), Some(name)) = (device, name) else {
+        return Ok(None);
+    };
+    db.call(move |c| devices::find(c, &device, &name)).await
+}
+
+/// Merkt sich im Browser, dass er bekannt ist ([`devices`]).
+pub fn with_device_cookie(mut res: Response, token: &str) -> Response {
+    if let Some(v) = devices::cookie(token) {
+        res.headers_mut().append(header::SET_COOKIE, v);
+    }
+    res
 }
 
 /// Setzt das Sitzungs-Cookie auf eine Antwort.

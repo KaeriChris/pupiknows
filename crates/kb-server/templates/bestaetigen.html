@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Passwort bestätigen{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Passwort bestätigen</h1>
+  <p class="lead">Die Verwaltung fragt nach 15 Minuten noch einmal nach deinem Passwort.</p>
+  {%- if let Some(e) = error %}
+  <p class="alert" role="alert">{{ e }}</p>
+  {%- endif %}
+  <form method="post" action="/bestaetigen?weiter={{ to }}" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="text" name="username" value="{{ username }}" autocomplete="username" hidden>
+    <label>Passwort
+      <input name="password" type="password" autocomplete="current-password" maxlength="512" required autofocus>
+    </label>
+    <button type="submit" class="btn">Bestätigen</button>
+  </form>
+</section>
+{% endblock %}

@@ -17,7 +17,8 @@ use axum::{
 use tower_http::timeout::TimeoutLayer;
 
 use crate::{
-    ablage, ablage_admin, access, account, admin, admin_backup, assets, auth, bereiche, boardseite,
+    ablage, ablage_admin, access, account, admin, admin_backup, assets, auth, bereiche,
+    bestaetigen, boardseite,
     config::{Config, TlsMode},
     eintrag,
     extract::Extractor,
@@ -111,7 +112,9 @@ const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 
 /// Verwaltung. Die Admin-Prüfung hängt an den Routen selbst (`route_layer`),
 /// zusätzlich zur Pfad-Prüfung in `auth::gate`: so greift sie auch, falls ein
 /// Pfad anders geschrieben ankommt, als `gate` ihn vergleicht.
-fn admin_routes() -> Router<Arc<AppState>> {
+///
+/// Alle Seiten verlangen dazu, dass das Passwort vor Kurzem eingegeben wurde.
+fn admin_routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/admin", get(admin_index))
         .route(
@@ -153,6 +156,10 @@ fn admin_routes() -> Router<Arc<AppState>> {
         .route("/admin/ablage/struktur", post(ablage_admin::save_structure))
         .route("/admin/ablage/arten", post(ablage_admin::add_type))
         .route("/admin/ablage/arten/{id}", post(ablage_admin::change_type))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            bestaetigen::require,
+        ))
         .route_layer(middleware::from_fn(auth::require_admin))
 }
 
@@ -291,6 +298,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/regeln/{id}/loeschen", post(regeln::delete))
         .route("/eintrag/{id}/regeln", post(regeln::reapply_entry))
         .route("/eintrag/{id}/regelwahl", post(regel_konflikte::answer))
+        .route(
+            bestaetigen::PATH,
+            get(bestaetigen::page).post(bestaetigen::submit),
+        )
         .route("/konto", get(account::page))
         .route(
             "/konto/passwort",
@@ -305,7 +316,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/konto/bild-entfernen", post(account::avatar_delete))
         .route("/bild/profil/{id}", get(upload::avatar))
         .route("/logo", get(upload::logo))
-        .merge(admin_routes())
+        .merge(admin_routes(&state))
         .fallback(pages::not_found)
         .layer(DefaultBodyLimit::max(FORM_LIMIT))
         .layer(TimeoutLayer::with_status_code(

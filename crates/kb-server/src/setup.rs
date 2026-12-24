@@ -28,11 +28,13 @@ use crate::{
     auth,
     config::{Config, KeyMode, TlsMode},
     db::{self, Db},
+    devices,
     keys::MasterKey,
     pages::{self, Layout},
     password, session,
     store::{Phase, Store},
-    throttle, token, users,
+    throttle::{self, Key},
+    token, users,
     vault::{self, Vault},
 };
 
@@ -435,23 +437,26 @@ pub async fn submit(
 }
 
 fn check_code(state: &AppState, inner: &mut WizardInner, ip: IpAddr, form: &SetupForm) -> Response {
-    let key = format!("setup-ip:{ip}");
+    let keys = Key::client("setup-ip", ip);
     let fail_view = |msg: String| {
         let mut v = view_for(state, None, ip);
         v.error = Some(msg);
         v
     };
-    if let Err(wait) = state.throttle.begin(&[&key]) {
-        let msg = format!(
-            "Zu viele Fehlversuche. Bitte in {} erneut versuchen.",
-            throttle::human(wait)
-        );
-        return pages::setup(
-            Layout::bare(state),
-            fail_view(msg),
-            StatusCode::TOO_MANY_REQUESTS,
-        );
-    }
+    let begun = match state.throttle.begin(&keys) {
+        Ok(t) => t,
+        Err(wait) => {
+            let msg = format!(
+                "Zu viele Fehlversuche. Bitte in {} erneut versuchen.",
+                throttle::human(wait)
+            );
+            return pages::setup(
+                Layout::bare(state),
+                fail_view(msg),
+                StatusCode::TOO_MANY_REQUESTS,
+            );
+        }
+    };
     let given = normalize_code(&form.code);
     let expected = normalize_code(&inner.code);
     if expected.is_empty() || !token::ct_eq(given.as_bytes(), expected.as_bytes()) {
@@ -462,7 +467,7 @@ fn check_code(state: &AppState, inner: &mut WizardInner, ip: IpAddr, form: &Setu
             StatusCode::UNPROCESSABLE_ENTITY,
         );
     }
-    state.throttle.succeeded(&[&key], &[]);
+    state.throttle.succeeded(begun, &keys, &[]);
     let (Ok(raw), Ok(csrf)) = (token::random32(), token::random32()) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
@@ -604,12 +609,13 @@ async fn finish(
             db::meta_set(&tx, "setup_completed_at", Some(&token::now().to_string()))?;
             users::record_attempt(&tx, id, &ip_text, true)?;
             let tok = session::create(&tx, id, &ip_text, &ua)?;
+            let device = devices::remember(&tx, id, None)?;
             tx.commit()?;
-            Ok(Some(tok))
+            Ok(Some((tok, device)))
         })
         .await;
-    let tok = match result {
-        Ok(Some(tok)) => tok,
+    let (tok, device) = match result {
+        Ok(Some(new)) => new,
         Ok(None) => {
             // Jemand war schneller (sollte wegen der Sperre nie passieren).
             state.store.set_ready(db);
@@ -631,7 +637,8 @@ async fn finish(
     state.store.set_stored_subtitle(run.subtitle.clone());
     state.store.set_ready(db);
     tracing::info!(client = %ip, "Einrichtung abgeschlossen, Admin angemeldet");
-    let mut res = auth::with_session_cookie(Redirect::to("/").into_response(), &tok, state);
+    let res = auth::with_session_cookie(Redirect::to("/").into_response(), &tok, state);
+    let mut res = auth::with_device_cookie(res, &device);
     if let Some(v) = session::clear_cookie(COOKIE) {
         res.headers_mut().append(header::SET_COOKIE, v);
     }
@@ -699,19 +706,23 @@ pub async fn unlock_submit(
     if state.store.phase() != Phase::Locked {
         return Redirect::to("/").into_response();
     }
-    // Ein gemeinsamer Schlüssel: die Passphrase gilt für alle, also bremst jeder Fehlversuch alle.
-    let keys = ["unlock", &format!("unlock-ip:{ip}")];
-    if let Err(wait) = state.throttle.begin(&keys) {
-        let msg = format!(
-            "Zu viele Fehlversuche. Bitte in {} erneut versuchen.",
-            throttle::human(wait)
-        );
-        return pages::unlock(
-            Layout::bare(&state),
-            Some(&msg),
-            StatusCode::TOO_MANY_REQUESTS,
-        );
-    }
+    // Die Passphrase gilt für alle, also zählen auch alle Fehlversuche zusammen.
+    let mut keys = Key::client("unlock-ip", ip);
+    keys.push(Key::shared("unlock".into()));
+    let begun = match state.throttle.begin(&keys) {
+        Ok(t) => t,
+        Err(wait) => {
+            let msg = format!(
+                "Zu viele Fehlversuche. Bitte in {} erneut versuchen.",
+                throttle::human(wait)
+            );
+            return pages::unlock(
+                Layout::bare(&state),
+                Some(&msg),
+                StatusCode::TOO_MANY_REQUESTS,
+            );
+        }
+    };
     if form.passphrase.len() > password::MAX_BYTES {
         return pages::unlock(
             Layout::bare(&state),
@@ -719,26 +730,49 @@ pub async fn unlock_submit(
             StatusCode::UNAUTHORIZED,
         );
     }
-    match try_unlock(&state, form.passphrase).await {
-        Ok(()) => {
-            state.throttle.succeeded(&keys, &[]);
-            tracing::info!(client = %ip, "Tresor entsperrt");
-            Redirect::to("/").into_response()
+    // In einem eigenen Task: Nach einem Update kann das Öffnen länger dauern als
+    // eine Anfrage darf. Es läuft dann trotzdem zu Ende.
+    let unlock = tokio::spawn({
+        let state = state.clone();
+        async move {
+            let res = try_unlock(&state, form.passphrase).await;
+            match &res {
+                Ok(()) => {
+                    state.throttle.succeeded(begun, &keys, &[]);
+                    tracing::info!(client = %ip, "Tresor entsperrt");
+                }
+                Err(UnlockError::Wrong) => {
+                    tracing::warn!(client = %ip, "Falsche Tresor-Passphrase");
+                }
+                Err(UnlockError::Other(e)) => {
+                    tracing::error!(error = %e, "Entsperren fehlgeschlagen");
+                }
+            }
+            res
         }
-        Err(UnlockError::Wrong) => {
-            tracing::warn!(client = %ip, "Falsche Tresor-Passphrase");
-            pages::unlock(
-                Layout::bare(&state),
-                Some("Passphrase ist falsch."),
-                StatusCode::UNAUTHORIZED,
-            )
-        }
-        Err(UnlockError::Other(e)) => {
-            tracing::error!(error = %e, "Entsperren fehlgeschlagen");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
+    });
+    match tokio::time::timeout(UNLOCK_WAIT, unlock).await {
+        Ok(Ok(Ok(()))) => Redirect::to("/").into_response(),
+        Ok(Ok(Err(UnlockError::Wrong))) => pages::unlock(
+            Layout::bare(&state),
+            Some("Passphrase ist falsch."),
+            StatusCode::UNAUTHORIZED,
+        ),
+        Ok(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(_) => pages::unlock(
+            Layout::bare(&state),
+            Some(
+                "Das dauert länger als sonst, zum Beispiel nach einem Update. Es läuft im \
+                 Hintergrund weiter. Bitte in ein paar Minuten die Startseite öffnen.",
+            ),
+            StatusCode::ACCEPTED,
+        ),
     }
 }
+
+/// So lange wartet die Antwort auf das Entsperren; muss kürzer sein als das
+/// Zeitlimit einer Anfrage.
+const UNLOCK_WAIT: Duration = Duration::from_secs(20);
 
 enum UnlockError {
     Wrong,
@@ -792,8 +826,17 @@ pub async fn activate(store: &Store, db: Db) -> Result<bool, db::DbError> {
     store.set_logo_version(logo);
     // Dateiablage mit der DB abgleichen (z. B. nach einem Absturz).
     match crate::entries::sweep(&db).await {
-        Ok(0) => {}
-        Ok(n) => tracing::info!(entfernt = n, "Dateiablage aufgeräumt"),
+        Ok(done) => {
+            if done.removed > 0 {
+                tracing::info!(entfernt = done.removed, "Dateiablage aufgeräumt");
+            }
+            if done.waiting > 0 {
+                tracing::warn!(
+                    dateien = done.waiting,
+                    "In der Ablage liegen Dateien, die die Datenbank nicht kennt. Sie bleiben 30 Tage, falls die Datenbank eine ältere Kopie ist"
+                );
+            }
+        }
         Err(e) => tracing::error!(error = %e, "Dateiablage: Aufräumen fehlgeschlagen"),
     }
     if count == 0 {

@@ -673,9 +673,10 @@ pub fn create(c: &mut Connection, user: i64, space: i64, d: &Draft) -> Result<Sa
     }
     let now = token::now();
     tx.execute(
-        "INSERT INTO rules (space_id, name, enabled, match_kind, pattern, file_type, name_has, \
+        "INSERT INTO rules (id, space_id, name, enabled, match_kind, pattern, file_type, name_has, \
          sender_has, add_tags, doc_type_id, created_by, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'rules'), \
+         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
         params![
             space,
             d.name,

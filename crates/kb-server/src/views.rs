@@ -48,7 +48,9 @@ pub fn save(c: &mut Connection, user: i64, name: &str, query: &str) -> Result<bo
         return Ok(false);
     }
     tx.execute(
-        "INSERT INTO search_views (user_id, name, query, created_at) VALUES (?1, ?2, ?3, ?4) \
+        "INSERT INTO search_views (id, user_id, name, query, created_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'search_views'), \
+         ?1, ?2, ?3, ?4) \
          ON CONFLICT (user_id, name) DO UPDATE SET name = excluded.name, query = excluded.query",
         params![user, name, query, token::now()],
     )?;
