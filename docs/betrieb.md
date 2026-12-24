@@ -59,7 +59,7 @@ Beim ersten Start gibt es **kein Konto und kein Standard-Passwort**. Die App sch
 5. Schlüssel-Modus: Hinweis auf die Schlüsseldatei oder, im Tresor-Modus, die Passphrase setzen
 6. Zusammenfassung, dann „Einrichtung abschließen“
 
-Erst der letzte Schritt speichert etwas, danach ist der Admin angemeldet. Der Code gilt bis zum Abschluss der Einrichtung oder bis zum Neustart; Fehlversuche bremst die App pro Adresse. Ein angefangener Assistent verfällt nach einer Stunde; wer den Code erneut eingibt, ersetzt einen laufenden Assistenten.
+Erst der letzte Schritt speichert etwas, danach ist der Admin angemeldet. Der Code gilt bis zum Abschluss der Einrichtung oder bis zum Neustart; Fehlversuche bremst die App pro Adresse (siehe „Bremse“). Ein angefangener Assistent verfällt nach einer Stunde; wer den Code erneut eingibt, ersetzt einen laufenden Assistenten.
 
 ### Zusätzliche Netze und Hostnamen
 
@@ -68,7 +68,8 @@ Im Assistenten ergänzte Netze und Hostnamen landen in `/data/settings/access` (
 ## Anmeldung und Sitzungen
 
 - **Passwörter:** 15 bis 128 Zeichen, keine Pflicht zu Sonderzeichen; abgelehnt werden häufige Passwörter (mitgelieferte Liste, offline), Passwörter mit dem Benutzernamen oder „Knowledgebase“ und Wiederholungen eines Zeichens. Gespeichert als Argon2id (46 MiB, 1 Durchlauf).
-- **Bremse:** Nach 3 Fehlversuchen pro Adresse und pro Benutzername wächst die Wartezeit (1 s, 2 s, 4 s … bis 15 Minuten). Jeder Versuch zählt schon vor der Prüfung, damit gleichzeitige Anfragen nicht durchrutschen. Eine erfolgreiche Anmeldung setzt nur den Zähler des Kontos zurück, nicht den der Adresse. Nach 24 Stunden ohne neuen Versuch beginnt ein Zähler von vorn. Auch Fehlversuche anderer bremsen ein Konto höchstens 15 Minuten am Stück; offene Sitzungen laufen weiter, und die Adresse steht im Log. Meldung und Antwortzeit sind für unbekannte und bekannte Konten gleich. Die Bremse liegt nur im Speicher und beginnt nach einem Neustart von vorn.
+- **Bremse:** Nach 3 Fehlversuchen von einer Adresse wächst deren Wartezeit (1 s, 2 s, 4 s … bis 15 Minuten). Zusammengezählt wird außerdem je Konto (nach 100 Fehlversuchen, höchstens 1 Minute) und je IPv6-Netz `/64` (nach 100, höchstens 5 Minuten): Das bremst Raten von vielen Adressen aus, ohne dass eine einzelne Adresse ein Konto sperren kann. Jeder Versuch zählt schon vor der Prüfung, damit gleichzeitige Anfragen nicht durchrutschen. Eine erfolgreiche Anmeldung setzt nur den Zähler des Kontos zurück, nicht den der Adresse. Nach 24 Stunden ohne neuen Versuch beginnt ein Zähler von vorn. Meldung und Antwortzeit sind für unbekannte und bekannte Konten gleich. Die Bremse liegt nur im Speicher und beginnt nach einem Neustart von vorn.
+- **Bekannte Geräte:** Nach der ersten Anmeldung merkt sich die App den Browser (Cookie `__Host-kb_device`, 180 Tage ab der letzten Anmeldung, höchstens 20 je Konto). Dort zählen nur noch die eigenen Fehlversuche; wer von anderswo rät, hält die rechtmäßige Person also nicht auf. Ohne Passwort kommt mit dem Cookie niemand hinein. Ein neues Passwort macht alle anderen Geräte des Kontos wieder unbekannt. Bekannte Grenze: In einem neuen Browser kann die Anmeldung stocken, solange viele Adressen gleichzeitig dasselbe Konto angreifen oder ein Rechner im selben IPv6-Netz seine Adresse ständig wechselt. Die Adressen stehen im Log; im zweiten Fall hilft es, die App über IPv4 aufzurufen.
 - **Eigenes Passwort:** Setzt ein Admin das Passwort (neues Konto oder zurückgesetzt), gilt es nur für den Einstieg. Nach der Anmeldung geht nichts anderes, als ein eigenes zu wählen oder sich abzumelden.
 - **Sitzungen:** Cookie `__Host-kb_session` (Secure, HttpOnly, SameSite=Lax), in der DB nur als SHA-256-Hash. Abmelden löscht die Sitzung serverseitig. Unter **Konto** sieht jeder seine Geräte und letzten Anmeldeversuche, kann einzelne oder alle anderen Geräte abmelden und das Passwort ändern (danach enden alle anderen Sitzungen).
 - **CSRF:** Jedes Formular trägt ein Token der Sitzung; zusätzlich lehnt die App ändernde Anfragen ab, deren `Sec-Fetch-Site` nicht `same-origin` ist (ältere Browser: `Origin` muss zum Host passen).
@@ -77,6 +78,7 @@ Im Assistenten ergänzte Netze und Hostnamen landen in `/data/settings/access` (
 
 Unter **Verwaltung** (nur für Admins, auch serverseitig geprüft):
 
+- **Passwort bestätigen:** Liegt die letzte Eingabe des eigenen Passworts mehr als 15 Minuten zurück (die Anmeldung zählt mit), fragt die Verwaltung vor dem Öffnen noch einmal danach. Formulare auf einer schon offenen Seite nimmt sie bis 30 Minuten danach an. Ein vergessenes offenes Fenster reicht so nicht, um Konten oder Einstellungen zu ändern. Beim Bestätigen bekommt die Sitzung ein neues Token.
 - **Benutzer:** Konten anlegen (mit erstem Passwort nach denselben Regeln), zum Admin machen oder Rechte entziehen, sperren (beendet alle Sitzungen) und entsperren, alle Sitzungen beenden, ein neues Passwort setzen (beendet die Sitzungen des Kontos) und löschen (nur mit Bestätigung; Profilbild, Sitzungen und Anmeldeprotokoll werden mitgelöscht).
 - **Schutzregeln:** Das eigene Konto lässt sich dort weder sperren, löschen noch herabstufen, und es bleibt immer mindestens ein aktiver Admin.
 - **Backup:** siehe „Backup“.
@@ -107,7 +109,9 @@ Unter **Ablage** gibt es ein großes Feld: Dateien hineinziehen, anklicken und a
 - **Galerie:** alle Bilder aus Bereichen, die man lesen darf. Die Seite eines Bereichs listet seine Einträge.
 - **Vorschaubilder:** Für PNG, JPG und WebP erzeugt der isolierte Hilfsprozess im Hintergrund zwei neu kodierte PNGs ohne Metadaten (bis 320 und bis 1600 Pixel). Sie liegen in der verschlüsselten DB und gehören zur Datei, nicht zum Eintrag. Ist eine Datei kein lesbares Bild, wird das vermerkt und nicht erneut versucht. Das Original wird nie im Browser angezeigt.
 - **Herunterladen:** Dateien kommen immer als Download (`application/octet-stream`, `Content-Disposition: attachment` mit sauber kodiertem Namen), nie mit dem gespeicherten Typ. Datei- und Vorschau-Antworten haben eine eigene CSP mit `sandbox`. Eine Datei wird vor dem Senden vollständig geprüft und dann blockweise entschlüsselt, sie liegt nie ganz im Speicher. Gleichzeitig laufen höchstens 32 Downloads, je Konto höchstens 6; weitere warten bis zu 10 Sekunden und bekommen dann eine Meldung. Holt der Browser 60 Sekunden lang nichts ab oder lädt er im Mittel langsamer als 16 KB pro Sekunde, endet der Download.
-- **Löschen:** nur mit Häkchen zur Bestätigung. Die Datei verschwindet aus der Ablage, sobald kein Eintrag sie mehr nutzt; ihre Vorschauen gehen mit.
+- **Löschen:** nur mit Häkchen zur Bestätigung. Die Datei verschwindet aus der Ablage, sobald kein Eintrag sie mehr nutzt; ihre Vorschauen gehen mit. Bricht das ab, holt es der nächste Start nach.
+- **Nummern** in Adressen (`/eintrag/7`, auch Bereiche, Konten, Boards, Regeln) vergibt die App nie ein zweites Mal. Eine Seite, die noch offen ist, während etwas gelöscht wird, trifft mit ihrem Formular also nie etwas Neues.
+- **Unbekannte Dateien:** Liegen beim Start Dateien in der Ablage, die die Datenbank nicht kennt (nach einem Absturz oder wenn eine ältere Datenbank zurückgelegt wurde), meldet das Log ihre Zahl. Gelöscht werden sie erst beim ersten Start, der mindestens 30 Tage nach dem ersten Fund liegt.
 
 ## Ordner und Dokumentarten
 
@@ -242,7 +246,8 @@ Mit `KB_KEY_MODE=passphrase` gibt es keine Schlüsseldatei. Die Passphrase (mind
 - Nach **jedem Neustart** ist die App gesperrt, bis jemand unter `/entsperren` die Passphrase eingibt. Bis dahin ist nur diese Seite erreichbar; der Healthcheck meldet „gesperrt“ und bleibt gesund.
 - Schützt zusätzlich gegen eine gestohlene Festplatte samt Docker-Secrets, kostet aber den automatischen Start.
 - **Passphrase verloren = Daten verloren.** `/data/db/vault` gehört zur Sicherung, ist ohne Passphrase aber wertlos.
-- Fehlversuche beim Entsperren bremsen für alle (die Passphrase ist für alle gleich), damit niemand sie per Raten findet.
+- Fehlversuche beim Entsperren bremsen wie bei der Anmeldung: streng je Adresse, dazu nach 100 Fehlversuchen für alle zusammen, dann höchstens 1 Minute am Stück. Eine einzelne Adresse kann das Entsperren so nicht verhindern. Bekannte Grenze: Viele Adressen zusammen können es verzögern, ebenso ein Rechner im selben IPv6-Netz mit ständig wechselnden Adressen; dann ihre Netze aussperren oder kurz vom Netz trennen und neu starten.
+- Nach einem Update kann das Entsperren länger dauern, weil die Datenbank umgestellt wird. Nach 20 Sekunden sagt die Seite das; es läuft im Hintergrund weiter.
 - Den Modus wechseln geht nur vor der Einrichtung.
 - `compose.yaml` erwartet die Datei `secrets/kb_master_key` trotzdem. Statt eines Schlüssels genügt eine leere Datei: `install -d -m 0700 secrets && touch secrets/kb_master_key`. Dazu `KB_KEY_MODE=passphrase` in `.env`.
 
@@ -257,7 +262,7 @@ Die App prüft **selbst** jede Verbindung, unabhängig von Firewall und Docker:
 
 **Wichtig:** Veröffentlichte Docker-Ports umgehen `ufw`. Die Compose-Vorlage verlangt deshalb `KB_BIND_ADDRESS` ausdrücklich (LAN-Adresse des Hosts), nie `0.0.0.0`, wenn der Host am Internet hängt. Vom Docker-Host selbst die LAN-Adresse aufrufen, nicht `localhost` (das liefe über `docker-proxy` und wird abgewiesen, siehe Punkt 4).
 
-**Verbindungen:** Eine Adresse bekommt höchstens ein Viertel von `KB_MAX_CONNECTIONS`, mindestens aber 8; ein IPv6-Netz (`/64`) zusammen doppelt so viele. Weitere werden getrennt und im Log gemeldet, höchstens einmal je Minute mit ihrer Zahl. Für Proxys aus `KB_TRUSTED_PROXIES` gilt nur die Gesamtzahl. Teilen sich alle Clients eine Adresse (`KB_TRUST_GATEWAY=true`, NAT vor dem VPN), teilen sie sich auch dieses Viertel; bei Bedarf `KB_MAX_CONNECTIONS` erhöhen. Nach 2 Minuten ohne Anfrage schließt die App eine Verbindung, der Browser baut sie bei Bedarf neu auf.
+**Verbindungen:** Eine Adresse bekommt höchstens ein Viertel von `KB_MAX_CONNECTIONS`, mindestens aber 8; ein IPv6-Netz (`/64`) zusammen doppelt so viele. Weitere werden getrennt und im Log gemeldet, höchstens einmal je Minute mit ihrer Zahl. Für Proxys aus `KB_TRUSTED_PROXIES` gilt nur die Gesamtzahl. Teilen sich alle Clients eine Adresse (`KB_TRUST_GATEWAY=true`, NAT vor dem VPN), teilen sie sich auch dieses Viertel; bei Bedarf `KB_MAX_CONNECTIONS` erhöhen. Nach 2 Minuten ohne Anfrage schließt die App eine Verbindung, der Browser baut sie bei Bedarf neu auf. Nimmt ein Client 90 Sekunden lang nichts ab, obwohl eine Antwort bereitliegt, wird die Verbindung getrennt. Läuft darauf noch etwas anderes, etwa ein Upload, wartet die App dessen Ende ab.
 
 Zusätzliche Netze in `KB_ALLOWED_NETWORKS` müssen mindestens `/8` (IPv4) bzw. `/32` (IPv6) groß sein; öffentliche Bereiche werden beim Start als Warnung geloggt.
 

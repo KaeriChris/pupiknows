@@ -146,7 +146,9 @@ fn normalize_title(raw: &str) -> Option<String> {
 
 fn insert_list(c: &Connection, board: i64, title: &str) -> Result<i64, DbError> {
     c.execute(
-        "INSERT INTO board_lists (board_id, title, position) VALUES (?1, ?2, \
+        "INSERT INTO board_lists (id, board_id, title, position) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'board_lists'), \
+         ?1, ?2, \
          1 + coalesce((SELECT max(position) FROM board_lists WHERE board_id = ?1), 0))",
         params![board, title],
     )?;
@@ -177,8 +179,9 @@ pub fn create(
         return Ok(Err(Refused::No(TOO_MANY_BOARDS)));
     }
     tx.execute(
-        "INSERT INTO boards (space_id, title, created_by, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?4)",
+        "INSERT INTO boards (id, space_id, title, created_by, created_at, updated_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'boards'), \
+         ?1, ?2, ?3, ?4, ?4)",
         params![space, title, user, token::now()],
     )?;
     let id = tx.last_insert_rowid();

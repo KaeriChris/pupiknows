@@ -54,8 +54,10 @@ pub fn create(
 ) -> Result<i64, DbError> {
     let now = token::now();
     c.execute(
-        "INSERT INTO users (username, display_name, password_hash, is_admin, created_at, \
-         password_changed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        "INSERT INTO users (id, username, display_name, password_hash, is_admin, created_at, \
+         password_changed_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'users'), \
+         ?1, ?2, ?3, ?4, ?5, ?5)",
         params![username, display_name, password_hash, is_admin, now],
     )?;
     Ok(c.last_insert_rowid())

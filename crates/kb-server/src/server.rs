@@ -7,7 +7,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr},
     pin::{Pin, pin},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     task::{Context, Poll, ready},
     time::Duration,
 };
@@ -38,7 +38,10 @@ use crate::{net::SharedPolicy, tls::SharedAcceptor};
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// So lange darf ein Client gesendete Daten nicht abnehmen, bevor die
-/// Verbindung endet und ihren Platz frei gibt.
+/// Verbindung endet und ihren Platz frei gibt. Gilt für die Leitung und für die
+/// Antworten darauf: Bei HTTP/2 kann der Client sie anhalten, während die Leitung
+/// selbst weiterläuft. Eine angehaltene Antwort stört nicht, solange nebenher noch
+/// etwas anderes läuft, etwa ein Upload.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(90);
 /// Nach so langer Zeit ohne Anfrage endet eine Verbindung.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -131,7 +134,7 @@ pub async fn serve(
         let stream = WriteTimeout::new(stream, WRITE_TIMEOUT);
 
         let activity = Activity::default();
-        let running = activity.subscribe();
+        let watched = activity.clone();
         let router = router.clone();
         let svc = tower::service_fn(move |mut req: hyper::Request<Incoming>| {
             req.extensions_mut().insert(ConnectInfo::<SocketAddr>(peer));
@@ -150,7 +153,7 @@ pub async fn serve(
             let result = match tls {
                 None => {
                     let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), svc);
-                    drive(conn, running, IDLE_TIMEOUT, stopped).await
+                    drive(conn, watched, LIMITS, stopped).await
                 }
                 Some(acceptor) => {
                     // Handshake im eigenen Task mit Zeitlimit: langsame Clients blockieren nichts.
@@ -169,7 +172,7 @@ pub async fn serve(
                     };
                     let conn =
                         builder.serve_connection_with_upgrades(TokioIo::new(tls_stream), svc);
-                    drive(conn, running, IDLE_TIMEOUT, stopped).await
+                    drive(conn, watched, LIMITS, stopped).await
                 }
             };
             if let Err(e) = result {
@@ -198,14 +201,16 @@ pub async fn serve(
 /// lebt bis zum Schluss, darauf wartet der Server beim Herunterfahren.
 async fn drive<C: GracefulConnection>(
     conn: C,
-    running: watch::Receiver<usize>,
-    limit: Duration,
+    activity: Activity,
+    limits: Limits,
     mut stopped: watch::Receiver<bool>,
 ) -> Result<(), C::Error> {
     let mut conn = pin!(conn);
+    let mut stalled = pin!(stalled(&activity, limits.stall));
     let stop = tokio::select! {
         r = conn.as_mut() => return r,
-        () = idle(running.clone(), limit) => false,
+        () = stalled.as_mut() => return Ok(()),
+        () = idle(activity.subscribe(), limits.idle) => false,
         _ = stopped.wait_for(|s| *s) => true,
     };
     conn.as_mut().graceful_shutdown();
@@ -217,9 +222,24 @@ async fn drive<C: GracefulConnection>(
     // die Verbindung getrennt.
     tokio::select! {
         r = conn => r,
-        () = idle(running, limit.min(CLOSE_GRACE)) => Ok(()),
+        () = stalled => Ok(()),
+        () = idle(activity.subscribe(), limits.idle.min(CLOSE_GRACE)) => Ok(()),
     }
 }
+
+/// Wann eine Verbindung von selbst endet.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// So lange ohne Anfrage.
+    idle: Duration,
+    /// So lange nimmt der Client nichts ab ([`stalled`]).
+    stall: Duration,
+}
+
+const LIMITS: Limits = Limits {
+    idle: IDLE_TIMEOUT,
+    stall: WRITE_TIMEOUT,
+};
 
 /// Höchstzahl je Adresse: ein Viertel aller Plätze, aber genug für einen Browser.
 fn per_peer(max_connections: usize) -> usize {
@@ -314,33 +334,111 @@ impl Refused {
     }
 }
 
-/// Zählt die laufenden Anfragen einer Verbindung.
-#[derive(Clone)]
-struct Activity(Arc<watch::Sender<usize>>);
+/// Die laufenden Anfragen einer Verbindung.
+#[derive(Clone, Default)]
+struct Activity(Arc<Running>);
 
-impl Default for Activity {
-    fn default() -> Self {
-        Self(Arc::new(watch::Sender::new(0)))
-    }
+#[derive(Default)]
+struct Running {
+    count: watch::Sender<usize>,
+    turns: Mutex<Turns>,
+}
+
+/// Wer bei den laufenden Anfragen am Zug ist.
+#[derive(Default)]
+struct Turns {
+    next: u64,
+    of: HashMap<u64, Turn>,
+    /// Wann zuletzt etwas voranging, egal bei welcher Anfrage.
+    moved: Option<Instant>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// Die Anfrage kommt noch an oder wird bearbeitet.
+    Request,
+    /// Der Server hat gerade nichts zu senden (Live-Aktualisierung ohne Neues).
+    Server,
+    /// Ein Stück der Antwort liegt für den Client bereit.
+    Client,
 }
 
 impl Activity {
     fn subscribe(&self) -> watch::Receiver<usize> {
-        self.0.subscribe()
+        self.0.count.subscribe()
+    }
+
+    fn turns(&self) -> MutexGuard<'_, Turns> {
+        self.0.turns.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Eine Anfrage läuft, bis der Rückgabewert verworfen wird.
     fn begin(&self) -> Busy {
-        self.0.send_modify(|n| *n += 1);
-        Busy(self.clone())
+        self.0.count.send_modify(|n| *n += 1);
+        let mut turns = self.turns();
+        turns.next += 1;
+        let id = turns.next;
+        turns.of.insert(id, Turn::Request);
+        Busy {
+            id,
+            activity: self.clone(),
+        }
+    }
+
+    /// Seit wann der Client gar nichts mehr abnimmt, obwohl etwas bereitliegt.
+    /// `None`, solange er noch etwas anfragt oder sendet.
+    fn waiting_since(&self) -> Option<Instant> {
+        let turns = self.turns();
+        let any = |t| turns.of.values().any(|turn| *turn == t);
+        if any(Turn::Request) || !any(Turn::Client) {
+            return None;
+        }
+        turns.moved
     }
 }
 
-struct Busy(Activity);
+struct Busy {
+    id: u64,
+    activity: Activity,
+}
+
+impl Busy {
+    /// Ein Stück der Antwort liegt bereit, jetzt ist der Client am Zug.
+    fn offer(&self) {
+        self.set(Turn::Client);
+    }
+
+    /// Der Server hat gerade selbst nichts zu senden.
+    fn pause(&self) {
+        self.set(Turn::Server);
+    }
+
+    fn set(&self, turn: Turn) {
+        let mut turns = self.activity.turns();
+        turns.of.insert(self.id, turn);
+        turns.moved = Some(Instant::now());
+    }
+}
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        self.0.0.send_modify(|n| *n -= 1);
+        {
+            let mut turns = self.activity.turns();
+            turns.of.remove(&self.id);
+            turns.moved = Some(Instant::now());
+        }
+        self.activity.0.count.send_modify(|n| *n -= 1);
+    }
+}
+
+/// Fertig, sobald der Client `limit` lang nichts abnimmt.
+async fn stalled(activity: &Activity, limit: Duration) {
+    loop {
+        let since = activity.waiting_since();
+        if since.is_some_and(|t| t.elapsed() >= limit) {
+            return;
+        }
+        tokio::time::sleep_until(since.unwrap_or_else(Instant::now) + limit).await;
     }
 }
 
@@ -366,15 +464,16 @@ struct BusyBody {
     inner: Body,
     /// Rest eines großen Stücks.
     rest: Bytes,
-    _busy: Busy,
+    busy: Busy,
 }
 
 impl BusyBody {
     fn new(inner: Body, busy: Busy) -> Self {
+        busy.offer();
         Self {
             inner,
             rest: Bytes::new(),
-            _busy: busy,
+            busy,
         }
     }
 }
@@ -388,7 +487,11 @@ impl http_body::Body for BusyBody {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
         if self.rest.is_empty() {
-            match ready!(Pin::new(&mut self.inner).poll_frame(cx)) {
+            let Poll::Ready(next) = Pin::new(&mut self.inner).poll_frame(cx) else {
+                self.busy.pause();
+                return Poll::Pending;
+            };
+            match next {
                 Some(Ok(frame)) => match frame.into_data() {
                     Ok(data) => self.rest = data,
                     Err(other) => return Poll::Ready(Some(Ok(other))),
@@ -396,6 +499,8 @@ impl http_body::Body for BusyBody {
                 end => return Poll::Ready(end),
             }
         }
+        // Hyper fragt erst wieder, wenn Platz für das nächste Stück ist.
+        self.busy.offer();
         let n = self.rest.len().min(MAX_CHUNK);
         Poll::Ready(Some(Ok(Frame::data(self.rest.split_to(n)))))
     }
@@ -619,7 +724,6 @@ mod tests {
     async fn idle_connection_is_closed_after_the_answer() {
         let (server, mut client) = tokio::io::duplex(64 * 1024);
         let activity = Activity::default();
-        let running = activity.subscribe();
         let busy = activity.begin();
         let svc = tower::service_fn(|_: hyper::Request<Incoming>| async {
             Ok::<_, Infallible>(hyper::Response::new(Body::empty()))
@@ -631,9 +735,11 @@ mod tests {
                 TokioIo::new(server),
                 TowerToHyperService::new(svc),
             );
-            drive(conn, running, Duration::from_millis(100), stopped)
-                .await
-                .is_ok()
+            let limits = Limits {
+                idle: Duration::from_millis(100),
+                stall: Duration::from_secs(60),
+            };
+            drive(conn, activity, limits, stopped).await.is_ok()
         });
         // Nur Vorspann und leere SETTINGS, keine Anfrage.
         client
@@ -651,5 +757,100 @@ mod tests {
             .unwrap();
         drop(client);
         conn.await.unwrap();
+    }
+
+    /// HTTP/2-Client, der eine Anfrage stellt und je Antwort höchstens `window`
+    /// Byte annimmt. Endet, wenn der Server die Verbindung trennt.
+    async fn http2_client(body: fn() -> Body, window: u32, stall: Duration) {
+        let (server, mut client) = tokio::io::duplex(64 * 1024);
+        let activity = Activity::default();
+        let watched = activity.clone();
+        let svc = tower::service_fn(move |_: hyper::Request<Incoming>| {
+            let body = Body::new(BusyBody::new(body(), activity.begin()));
+            async { Ok::<_, Infallible>(hyper::Response::new(body)) }
+        });
+        let (_stop, stopped) = watch::channel(false);
+        let mut hello = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+        // SETTINGS mit INITIAL_WINDOW_SIZE.
+        hello.extend_from_slice(b"\0\0\x06\x04\0\0\0\0\0\0\x04");
+        hello.extend_from_slice(&window.to_be_bytes());
+        // HEADERS für „GET https /“, zugleich Ende der Anfrage.
+        hello.extend_from_slice(b"\0\0\x03\x01\x05\0\0\0\x01\x82\x87\x84");
+        client.write_all(&hello).await.unwrap();
+        let read = async {
+            let mut rest = Vec::new();
+            client.read_to_end(&mut rest).await
+        };
+        let builder = Builder::new(TokioExecutor::new());
+        let conn = builder
+            .serve_connection_with_upgrades(TokioIo::new(server), TowerToHyperService::new(svc));
+        let limits = Limits {
+            idle: Duration::from_secs(3600),
+            stall,
+        };
+        let (_, _) = tokio::join!(drive(conn, watched, limits, stopped), read);
+    }
+
+    /// Antwort, die nie etwas liefert (wie eine Live-Aktualisierung ohne Neues).
+    struct Quiet;
+
+    impl http_body::Body for Quiet {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+            Poll::Pending
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_nobody_takes_ends_the_connection() {
+        let stall = Duration::from_millis(300);
+        let wait = Duration::from_secs(10);
+        for window in [0, 10] {
+            let big = || Body::from(vec![7; 100_000]);
+            tokio::time::timeout(wait, http2_client(big, window, stall))
+                .await
+                .unwrap();
+        }
+        // Hat der Server nichts zu senden, ist der Client nicht schuld.
+        let open = http2_client(|| Body::new(Quiet), 0, stall);
+        assert!(tokio::time::timeout(stall * 5, open).await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_answer_does_not_stop_the_others() {
+        let limit = Duration::from_secs(90);
+        let activity = Activity::default();
+        let start = Instant::now();
+        let sleep = |secs| tokio::time::sleep(Duration::from_secs(secs));
+        let (paused, live, download) = (activity.begin(), activity.begin(), activity.begin());
+        let upload = activity.begin();
+        let watched = activity.clone();
+        let end = tokio::spawn(async move { stalled(&watched, limit).await });
+        paused.offer();
+        live.pause();
+        download.pause();
+        // Der Upload kommt noch an.
+        sleep(500).await;
+        assert!(!end.is_finished());
+        drop(upload);
+        // Ein anderer Download geht voran.
+        for _ in 0..50 {
+            download.offer();
+            // Der Server holt erst das nächste Stück.
+            download.pause();
+            sleep(10).await;
+        }
+        assert!(!end.is_finished());
+        drop(download);
+        // Übrig sind die angehaltene Antwort und eine, die nur auf Neues wartet.
+        // Die Frist läuft ab dem Ende des Downloads.
+        end.await.unwrap();
+        assert_eq!(start.elapsed().as_secs(), 1000 + 90);
+        drop((paused, live));
     }
 }

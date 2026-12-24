@@ -12,7 +12,10 @@
 //!   Durch Änderungen der Mitglieder verliert ein Bereich nie die letzte Person
 //!   mit „Verwalten“. Wird diese Person als Konto gelöscht, kann ein Admin den
 //!   Bereich neu zuweisen.
-//! - Admins haben keine Sonderrechte auf Inhalte.
+//! - Admins haben keine Sonderrechte auf Inhalte. Das gilt nur, solange sie ihr
+//!   eigenes Konto benutzen: Sie können das Passwort jedes Kontos setzen und sich
+//!   damit als diese Person anmelden. Die Person merkt es, weil ihr Passwort dann
+//!   nicht mehr geht (bekannte Grenze, siehe docs/betrieb.md).
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -217,7 +220,9 @@ pub fn create_shared(c: &mut Connection, creator: i64, name: &str) -> Result<Opt
     }
     let now = token::now();
     tx.execute(
-        "INSERT INTO spaces (kind, name, created_at) VALUES ('shared', ?1, ?2)",
+        "INSERT INTO spaces (id, kind, name, created_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'spaces'), \
+         'shared', ?1, ?2)",
         params![name, now],
     )?;
     let id = tx.last_insert_rowid();

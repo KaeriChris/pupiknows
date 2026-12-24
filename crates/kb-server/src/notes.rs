@@ -95,8 +95,9 @@ pub fn create(
     }
     let now = token::now();
     tx.execute(
-        "INSERT INTO entries (space_id, kind, title, created_by, created_at, updated_at, filed_at) \
-         VALUES (?1, 'note', ?2, ?3, ?4, ?4, ?4)",
+        "INSERT INTO entries (id, space_id, kind, title, created_by, created_at, updated_at, filed_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'entries'), \
+         ?1, 'note', ?2, ?3, ?4, ?4, ?4)",
         params![space, title, user, now],
     )?;
     let id = tx.last_insert_rowid();

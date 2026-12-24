@@ -11,6 +11,7 @@ mod assets;
 mod auth;
 mod backup;
 mod bereiche;
+mod bestaetigen;
 mod blobs;
 mod boards;
 mod boardseite;
@@ -21,6 +22,7 @@ mod conflicts;
 mod db;
 #[cfg(feature = "demo")]
 mod demo;
+mod devices;
 mod diff;
 mod download;
 mod eintrag;

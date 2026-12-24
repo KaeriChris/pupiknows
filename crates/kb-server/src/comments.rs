@@ -96,7 +96,9 @@ pub fn add(c: &mut Connection, user: i64, card: i64, raw: &str) -> Outcome<()> {
             return Ok(Err(Refused::No(TOO_MANY)));
         }
         c.execute(
-            "INSERT INTO card_comments (card_id, author, created_at, body) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO card_comments (id, card_id, author, created_at, body) \
+             VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'card_comments'), \
+             ?1, ?2, ?3, ?4)",
             params![card, user, token::now(), body],
         )?;
         Ok(Ok(()))

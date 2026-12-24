@@ -222,6 +222,15 @@ impl Subject {
     }
 }
 
+/// Ergebnis einer Prüfung.
+enum Seen {
+    /// Zähler und eigene Rolle.
+    State(i64, Role),
+    /// Diese Sitzung gibt es nicht mehr.
+    NoSession,
+    NoAccess,
+}
+
 /// Alles, was ein Strom zum Prüfen und Melden braucht.
 struct Watcher {
     db: Db,
@@ -236,15 +245,17 @@ struct Watcher {
 }
 
 impl Watcher {
-    /// Zähler und Rolle; `None`, wenn Sitzung oder Zugriff fehlen.
-    async fn look(&self) -> Result<Option<(i64, Role)>, DbError> {
+    async fn look(&self) -> Result<Seen, DbError> {
         let (subject, user, session, life) = (self.subject, self.user, self.session, self.life);
         self.db
             .call(move |c| {
                 if !session::still_valid(c, &session, life)? {
-                    return Ok(None);
+                    return Ok(Seen::NoSession);
                 }
-                Ok(subject.look(c, user)?.ok())
+                Ok(match subject.look(c, user)? {
+                    Ok((revision, role)) => Seen::State(revision, role),
+                    Err(_) => Seen::NoAccess,
+                })
             })
             .await
     }
@@ -270,8 +281,11 @@ impl Watcher {
             data.mark_unchanged();
             editing.mark_unchanged();
             let (revision, role) = match self.look().await {
-                Ok(Some(seen)) => seen,
-                Ok(None) => {
+                Ok(Seen::State(revision, role)) => (revision, role),
+                // Der Browser verbindet sich gleich neu. Hat die Sitzung nur ein
+                // neues Token bekommen, geht es weiter; sonst sagt es `auth::gate`.
+                Ok(Seen::NoSession) => return,
+                Ok(Seen::NoAccess) => {
                     send(tx, END.into()).await;
                     return;
                 }
@@ -313,7 +327,7 @@ impl Watcher {
     }
 }
 
-/// Letzte Meldung: Sitzung oder Zugriff fehlen, die Seite soll es sagen.
+/// Letzte Meldung: Anmeldung oder Zugriff fehlen, die Seite soll es sagen.
 const END: &str = "event: ende\ndata:\n\n";
 
 /// Antwort, die nur aus [`END`] besteht. Statt einer Umleitung oder eines
@@ -422,8 +436,8 @@ async fn stream(state: &AppState, current: Current, subject: Subject, q: &LiveQu
         wants_edit: q.bearbeiten.as_deref() == Some("ja"),
     };
     match watcher.look().await {
-        Ok(Some(_)) => {}
-        Ok(None) => return ended(),
+        Ok(Seen::State(..)) => {}
+        Ok(Seen::NoSession | Seen::NoAccess) => return ended(),
         Err(e) => {
             tracing::error!(error = %e, "Live-Aktualisierung: DB-Fehler");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -590,7 +604,7 @@ mod tests {
         assert_eq!(next(&mut member).await, END);
         assert_eq!(next(&mut member).await, "");
         w.db.call(move |c| session::delete(c, &anna)).await.unwrap();
-        assert_eq!(next(&mut session).await, END);
+        assert_eq!(next(&mut session).await, "");
         // Wer keinen Zugriff hat, bekommt keinen Zähler zu sehen.
         let mut rx = w.open(w.bob, "Bob", Subject::Board(w.board), false);
         assert_eq!(next(&mut rx).await, END);

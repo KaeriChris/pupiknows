@@ -798,8 +798,15 @@ fn unpack(part: &Path, file: &Path, keys: &Keys) -> Result<Report, BackupError> 
     let db_file = db::db_path(part);
     let blob_dir = part.join("blobs");
     let report = extract(file, keys, &db_file, Some(&blob_dir), &Progress::default())?;
-    // Alte Anmeldungen leben nicht wieder auf, auch später widerrufene nicht.
-    db::open_keyed(&db_file, &keys.db)?.execute("DELETE FROM sessions", [])?;
+    // Alte Anmeldungen und bekannte Geräte leben nicht wieder auf, auch später
+    // widerrufene nicht.
+    let c = db::open_keyed(&db_file, &keys.db)?;
+    c.execute("DELETE FROM sessions", [])?;
+    // Backups älterer Versionen haben diese Tabelle noch nicht.
+    if c.table_exists(None, "login_devices")? {
+        c.execute("DELETE FROM login_devices", [])?;
+    }
+    drop(c);
     if !vault.is_empty() {
         let mut f = create_file(&crate::vault::path(part))?;
         f.write_all(&vault)?;
@@ -882,9 +889,10 @@ mod tests {
                 .call(|c| {
                     let anna = users::create(c, "anna", "Anna", "$argon2id$dummy-hash-xx", true)?;
                     c.execute(
-                        "INSERT INTO sessions VALUES (zeroblob(32), ?1, zeroblob(32), 0, 0, '', '')",
+                        "INSERT INTO sessions VALUES (zeroblob(32), ?1, zeroblob(32), 0, 0, '', '', 0)",
                         [anna],
                     )?;
+                    crate::devices::remember(c, anna, None)?;
                     Ok((anna, c.query_row("SELECT id FROM spaces", [], |r| r.get(0))?))
                 })
                 .await
@@ -970,7 +978,8 @@ mod tests {
         let counts: (i64, i64) = db
             .call(|c| {
                 Ok(c.query_row(
-                    "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM sessions)",
+                    "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM sessions) \
+                     + (SELECT count(*) FROM login_devices)",
                     [],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )?)

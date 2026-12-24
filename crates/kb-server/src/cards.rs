@@ -140,8 +140,9 @@ pub fn create(c: &mut Connection, user: i64, list: i64, title: &str) -> Outcome<
         return Ok(Err(Refused::No(TOO_MANY_CARDS)));
     }
     tx.execute(
-        "INSERT INTO entries (space_id, kind, title, created_by, created_at, updated_at, filed_at) \
-         VALUES (?1, 'card', ?2, ?3, ?4, ?4, ?4)",
+        "INSERT INTO entries (id, space_id, kind, title, created_by, created_at, updated_at, filed_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'entries'), \
+         ?1, 'card', ?2, ?3, ?4, ?4, ?4)",
         params![board.space.id, title, user, token::now()],
     )?;
     let id = tx.last_insert_rowid();
@@ -449,7 +450,9 @@ pub fn add_check(c: &mut Connection, user: i64, id: i64, raw: &str) -> Outcome<(
             return Ok(Err(Refused::No(TOO_MANY_CHECKS)));
         }
         c.execute(
-            "INSERT INTO card_checks (card_id, text, created_by) VALUES (?1, ?2, ?3)",
+            "INSERT INTO card_checks (id, card_id, text, created_by) \
+             VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'card_checks'), \
+             ?1, ?2, ?3)",
             params![id, t, user],
         )?;
         Ok(Ok(()))
@@ -811,9 +814,10 @@ pub(crate) mod tests {
             let k = fill(c, w.lists[0]);
             assert_eq!(delete(c, w.anna, k)?, Ok(w.board));
             empty(c);
-            // Auch über die allgemeine Funktion für Einträge.
+            // Nur so: Der Weg für Dateien ließe das offene Board veraltet stehen.
             let k = fill(c, w.lists[0]);
-            entries::delete(c, w.anna, k)?.unwrap();
+            assert_eq!(entries::delete(c, w.anna, k)?, Err(Denied::NotFound));
+            delete(c, w.anna, k)?.unwrap();
             empty(c);
             fill(c, w.lists[1]);
             boards::delete(c, w.anna, w.board)?.unwrap();

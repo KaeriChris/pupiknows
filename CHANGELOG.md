@@ -2,6 +2,19 @@
 
 Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung auf GitHub.
 
+## Noch nicht veröffentlicht
+
+Vor allem Schutz vor Datenverlust und vor dem Aussperren. Vor dem Update ein Backup erstellen und herunterladen.
+
+- **Verwaltung fragt nach dem Passwort:** Liegt die letzte Eingabe mehr als 15 Minuten zurück, muss man es vor dem Öffnen der Verwaltung noch einmal eingeben.
+- **Dateien bleiben beim Rückweg erhalten:** Kennt die Datenbank eine Datei nicht, löscht die App sie nicht mehr sofort beim Start, sondern frühestens nach 30 Tagen. Wer auf eine Version bis `0.1.0-beta.2` zurückgeht, braucht die ergänzten Befehle in `docs/installation.md` („Zurück auf die alte Version“).
+- **Nummern werden nicht wiederverwendet:** Ein altes, noch offenes Formular trifft nie mehr einen Eintrag, der inzwischen neu angelegt wurde.
+- **Anmelden und Entsperren:** Fehlversuche von einer Adresse sperren andere nicht mehr aus. Browser, in denen man sich schon einmal angemeldet hat, haben eine eigene Bremse, bis das Passwort wechselt. Wechselnde IPv6-Adressen umgehen die Bremse nicht mehr.
+- **Entsperren nach einem Update** läuft zu Ende, auch wenn die Umstellung der Datenbank länger dauert.
+- **Verbindungen:** Wer eine Antwort anfordert und nicht abnimmt, verliert die Verbindung nach 90 Sekunden, sofern darauf nichts anderes läuft.
+- **Notizen und Karten** lassen sich nur noch über ihre eigenen Seiten löschen und nicht mehr mit einer selbst gebauten Anfrage verschieben. Offene Boards bleiben so immer aktuell.
+- **Hilfsprozess:** Liefert er zu viel, endet er sofort statt erst nach dem Zeitlimit.
+
 ## 0.1.0-beta.2
 
 Boards sind da. Update von `0.1.0-beta.1`, Backup, Einspielen und Rückweg sind am Container durchgespielt. Vor dem Update ein Backup erstellen und herunterladen.

@@ -11,7 +11,8 @@
 | Datenbank, Dateien, Dateinamen, Backup-Prüfsumme: vier **abgeleitete Schlüssel** zu je 256 Bit | HKDF-SHA-256 aus dem Hauptschlüssel, je Zweck eigene Kennung | nur im Speicher | wie der Hauptschlüssel |
 | **TLS-Schlüssel** (selbst signiert) | ECDSA P-256, von der App erzeugt | `/data/tls/key.pem`, Rechte `0600`, unverschlüsselt | 397 Tage, Erneuerung 30 Tage vorher |
 | **TLS-Schlüssel** (eigenes Zertifikat) | vom Betreiber | Pfad aus `KB_TLS_KEY_FILE` | Sache des Betreibers |
-| **Sitzungs-Token** | 32 Zufallsbytes | im Cookie des Browsers; in der Datenbank nur als SHA-256 | 12 Stunden ohne Aktivität, höchstens 14 Tage (einstellbar) |
+| **Sitzungs-Token** | 32 Zufallsbytes | im Cookie des Browsers; in der Datenbank nur als SHA-256 | 12 Stunden ohne Aktivität, höchstens 14 Tage (einstellbar); neu bei jeder Bestätigung des Passworts |
+| **Geräte-Token** (bekannte Geräte, nur für die Bremse bei der Anmeldung) | 32 Zufallsbytes, neu bei jeder Anmeldung | im Cookie des Browsers; in der Datenbank nur als SHA-256 | 180 Tage ab der letzten Anmeldung |
 | **CSRF-Token** | 32 Zufallsbytes je Sitzung | in der verschlüsselten Datenbank und in den Formularen | wie die Sitzung |
 | **Passwörter** | von den Benutzern | in der verschlüsselten Datenbank nur als Argon2id-Hash mit eigenem Salz | bis zur Änderung |
 | **Einrichtungs-Code** | 12 Zeichen, knapp 60 Bit | im Speicher und im Log | bis zum Abschluss der Einrichtung oder Neustart |

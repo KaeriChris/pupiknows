@@ -213,7 +213,9 @@ pub fn add_doc_type(c: &Connection, raw: &str) -> Result<Result<i64, Refusal>, D
         return Ok(Err(Refusal::Taken));
     }
     c.execute(
-        "INSERT INTO doc_types (name, created_at) VALUES (?1, ?2)",
+        "INSERT INTO doc_types (id, name, created_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'doc_types'), \
+         ?1, ?2)",
         params![name, token::now()],
     )?;
     Ok(Ok(c.last_insert_rowid()))
@@ -468,8 +470,9 @@ pub fn create_free(
         return Ok(Ok(Err(Refusal::Taken)));
     }
     tx.execute(
-        "INSERT INTO folders (space_id, parent_id, name, created_by, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO folders (id, space_id, parent_id, name, created_by, created_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'folders'), \
+         ?1, ?2, ?3, ?4, ?5)",
         params![space, parent, name, user, token::now()],
     )?;
     let id = tx.last_insert_rowid();
@@ -549,8 +552,9 @@ fn ensure_fixed(
         return Ok(id);
     }
     c.execute(
-        "INSERT INTO folders (space_id, parent_id, fixed, fixed_ref, created_by, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO folders (id, space_id, parent_id, fixed, fixed_ref, created_by, created_at) \
+         VALUES ((SELECT id + 1 FROM last_ids WHERE name = 'folders'), \
+         ?1, ?2, ?3, ?4, ?5, ?6)",
         params![space, parent, level.as_str(), value, user, token::now()],
     )?;
     Ok(c.last_insert_rowid())

@@ -15,6 +15,7 @@ use crate::{
     app::{AppState, ClientIp},
     auth,
     db::{Db, DbError},
+    devices,
     eintrag::human_size,
     extract::ImageShape,
     images,
@@ -22,6 +23,7 @@ use crate::{
     password::{self, Verified},
     quota,
     session::{self, Current},
+    throttle::{self, Key},
     upload, users,
 };
 
@@ -129,6 +131,9 @@ pub async fn page(
     let notice = match q.ok.as_str() {
         "passwort" => Some("Passwort geändert. Andere Sitzungen wurden beendet."),
         "sitzung" => Some("Sitzung beendet."),
+        "sitzung-weg" => Some(
+            "Nichts beendet: Diese Sitzung gab es nicht mehr. Bitte die Liste noch einmal prüfen.",
+        ),
         "sitzungen" => Some("Alle anderen Sitzungen wurden beendet."),
         "name" => Some("Anzeigename geändert."),
         "bild" => Some("Profilbild gespeichert."),
@@ -179,21 +184,24 @@ pub async fn change_password(
     let Some(db) = state.store.db() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let key = format!("pwchange:{}", current.user.id);
-    if let Err(wait) = state.throttle.begin(&[&key]) {
-        let msg = format!(
-            "Zu viele Fehlversuche. Bitte in {} erneut versuchen.",
-            crate::throttle::human(wait)
-        );
-        return show(
-            &state,
-            &current,
-            None,
-            Some(msg),
-            StatusCode::TOO_MANY_REQUESTS,
-        )
-        .await;
-    }
+    let key = [Key::own(format!("pwchange:{}", current.user.id))];
+    let begun = match state.throttle.begin(&key) {
+        Ok(t) => t,
+        Err(wait) => {
+            let msg = format!(
+                "Zu viele Fehlversuche. Bitte in {} erneut versuchen.",
+                throttle::human(wait)
+            );
+            return show(
+                &state,
+                &current,
+                None,
+                Some(msg),
+                StatusCode::TOO_MANY_REQUESTS,
+            )
+            .await;
+        }
+    };
     let uid = current.user.id;
     let stored = match db.call(move |c| users::stored_password(c, uid)).await {
         Ok(s) => s,
@@ -218,7 +226,7 @@ pub async fn change_password(
         )
         .await;
     }
-    state.throttle.succeeded(&[&key], &[]);
+    state.throttle.succeeded(begun, &key, &[]);
     if let Err(w) = password::check_new(&form.password, &form.password2, &current.user.username) {
         let msg = w.message().to_owned();
         return show(
@@ -250,6 +258,7 @@ pub async fn change_password(
     };
     let ip_text = ip.to_string();
     let ua = session::clean_user_agent(&headers);
+    let device = devices::from_cookie(&headers);
     let result = db
         .call(move |c| {
             let tx = c.transaction()?;
@@ -260,6 +269,7 @@ pub async fn change_password(
             users::set_password_hash(&tx, uid, &hash, true)?;
             // Alle Sitzungen enden, diese bekommt ein neues Token (ASVS 7.4.3).
             session::delete_others(&tx, uid, None)?;
+            devices::forget(&tx, uid, device.as_ref())?;
             let tok = session::create(&tx, uid, &ip_text, &ua)?;
             tx.commit()?;
             Ok(Some(tok))
@@ -316,7 +326,8 @@ pub async fn end_session(
         })
         .await;
     match result {
-        Ok(_) => {
+        Ok(false) => Redirect::to("/konto?ok=sitzung-weg").into_response(),
+        Ok(true) => {
             tracing::info!(user = %current.user.username, others, "Sitzung(en) beendet");
             let to = if others {
                 "/konto?ok=sitzungen"

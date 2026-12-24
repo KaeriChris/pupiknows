@@ -164,19 +164,34 @@ Eine ältere Version öffnet eine umgestellte Datenbank nicht („kein Downgrade
 2. In `.env` bei `KB_IMAGE` wieder die alte Version eintragen und deren `compose.yaml` holen.
 3. Das Backup [einspielen](#backup-einspielen) und starten.
 
-**Ohne dieses Backup** bleibt die Kopie der Datenbank, die beim Update entstanden ist. Dateien, die seit dem Update endgültig gelöscht wurden, fehlen dann. Schritt 1 und 2 wie oben, danach:
+**Ohne dieses Backup** bleibt die Kopie der Datenbank, die beim Update entstanden ist. Dateien, die seit dem Update endgültig gelöscht wurden, fehlen dann. Umgekehrt kennt die Kopie Dateien nicht, die seit dem Update dazukamen: Versionen bis `0.1.0-beta.2` löschen sie beim Start, neuere nach 30 Tagen. Die Befehle unten legen deshalb neben der jetzigen Datenbank auch alle Dateien beiseite (als zweiter Verweis auf dieselben Daten, das braucht kaum Platz). Schritt 1 und 2 wie oben, danach:
 
 ```sh
 docker compose run --rm --entrypoint ls knowledgebase /data/db/backups
 docker compose run --rm --entrypoint sh knowledgebase -ec '
   test -f "/data/db/backups/$1"
   mkdir /data/vor-rueckweg
+  cp -al /data/blobs /data/vor-rueckweg/blobs
   mv /data/db/knowledgebase.db* /data/vor-rueckweg/
   cp "/data/db/backups/$1" /data/db/knowledgebase.db
   echo Fertig.' sh pre-migration-v20-1798022016.db
 ```
 
-Den Namen in der letzten Zeile durch einen aus der Liste ersetzen; `v20` ist der Stand der Datenbank vor dem Update. Erst wenn „Fertig.“ erscheint, mit `docker compose up -d --no-build` starten. Läuft alles, den Ordner löschen: `docker compose run --rm --entrypoint rm knowledgebase -r /data/vor-rueckweg`.
+Den Namen in der letzten Zeile durch einen aus der Liste ersetzen; `v20` ist der Stand der Datenbank vor dem Update. Erst wenn „Fertig.“ erscheint, mit `docker compose up -d --no-build` starten. Läuft alles und wird der neuere Stand nicht mehr gebraucht, den Ordner löschen: `docker compose run --rm --entrypoint rm knowledgebase -r /data/vor-rueckweg`. Bis dahin belegen auch gelöschte Dateien noch Platz.
+
+**Doch wieder vor auf den neueren Stand:** solange `/data/vor-rueckweg` da ist. Was in der Zwischenzeit in der alten Version geändert wurde, fehlt danach. `docker compose stop`, in `.env` wieder die neuere Version eintragen und deren `compose.yaml` holen, dann:
+
+```sh
+docker compose run --rm --entrypoint sh knowledgebase -ec '
+  test -f /data/vor-rueckweg/knowledgebase.db
+  mkdir /data/vor-vorweg
+  mv /data/db/knowledgebase.db* /data/vor-vorweg/
+  mv /data/vor-rueckweg/knowledgebase.db* /data/db/
+  cp -al --update=none /data/vor-rueckweg/blobs/. /data/blobs/
+  echo Fertig.'
+```
+
+Nach „Fertig.“ starten. Läuft alles, beide Ordner löschen (`/data/vor-rueckweg` und `/data/vor-vorweg`).
 
 ## Backup
 

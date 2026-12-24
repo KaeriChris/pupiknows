@@ -270,6 +270,7 @@ impl Extractor {
                 // Bricht der Prozess vorher ab, ist ein Schreibfehler erwartbar.
                 let _ = stdin.write_all(&input).await;
                 drop(stdin);
+                Ok(())
             };
             let read_out = async {
                 let mut buf = Vec::new();
@@ -277,33 +278,34 @@ impl Extractor {
                     .take(max_output + 1)
                     .read_to_end(&mut buf)
                     .await
-                    .map(|_| buf)
+                    .map_err(ExtractError::Spawn)?;
+                // Sofort abbrechen: Auf das Ende zu warten hieße, bis zum
+                // Zeitlimit zu warten, denn der Prozess hängt am vollen Puffer.
+                if buf.len() as u64 > max_output {
+                    return Err(ExtractError::OutputTooLarge);
+                }
+                Ok(buf)
             };
             let read_err = async {
                 let mut buf = Vec::new();
-                (&mut stderr)
-                    .take(MAX_STDERR)
-                    .read_to_end(&mut buf)
-                    .await
-                    .map(|_| buf)
+                let _ = (&mut stderr).take(MAX_STDERR).read_to_end(&mut buf).await;
+                // Der Rest interessiert nicht, darf den Prozess aber nicht aufhalten.
+                let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+                Ok(buf)
             };
-            let ((), out, err) = tokio::join!(write, read_out, read_err);
-            let status = child.wait().await;
-            (status, out, err)
+            let ((), stdout, stderr) = tokio::try_join!(write, read_out, read_err)?;
+            let status = child.wait().await.map_err(ExtractError::Spawn)?;
+            Ok((status, stdout, stderr))
         };
 
-        let (status, out, err) = tokio::time::timeout(timeout, work)
+        // Bei jedem Fehler endet der Prozess mit `child` (`kill_on_drop`).
+        let (status, stdout, stderr) = tokio::time::timeout(timeout, work)
             .await
-            .map_err(|_| ExtractError::Timeout)?;
-        let status = status.map_err(ExtractError::Spawn)?;
+            .map_err(|_| ExtractError::Timeout)??;
         if status.signal() == Some(SIGKILL) {
             return Err(ExtractError::Killed);
         }
-        let stdout = out.map_err(ExtractError::Spawn)?;
-        if stdout.len() as u64 > max_output {
-            return Err(ExtractError::OutputTooLarge);
-        }
-        let stderr = String::from_utf8_lossy(&err.unwrap_or_default()).into_owned();
+        let stderr = String::from_utf8_lossy(&stderr).into_owned();
         Ok(RunOutput {
             status,
             stdout,
@@ -468,6 +470,27 @@ pub(crate) mod tests {
         assert!(matches!(run("KILL").await, Err(ExtractError::Killed)));
         // Das CPU-Limit dagegen gilt als Fehler der Datei.
         assert_eq!(run("XCPU").await.unwrap().status.signal(), Some(24));
+    }
+
+    #[tokio::test]
+    async fn too_much_output_ends_at_once() {
+        let sh = Extractor::at("/bin/sh");
+        let run = async |script: &str| {
+            let args = ["-c".into(), script.into()];
+            let start = std::time::Instant::now();
+            let res = sh
+                .run_limited(&args, Vec::new(), 1000, Duration::from_secs(20))
+                .await;
+            assert!(start.elapsed() < Duration::from_secs(10), "{script}");
+            res
+        };
+        let zeros = "head -c 1000000 /dev/zero";
+        let res = run(zeros).await;
+        assert!(matches!(res, Err(ExtractError::OutputTooLarge)), "{res:?}");
+        // Viele Fehlermeldungen halten den Prozess nicht auf.
+        let out = run(&format!("{zeros} >&2; echo ok")).await.unwrap();
+        assert_eq!(out.stdout, b"ok\n");
+        assert_eq!(out.stderr.len() as u64, MAX_STDERR);
     }
 
     #[tokio::test]

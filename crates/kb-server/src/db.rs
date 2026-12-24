@@ -80,6 +80,18 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "comments_live",
         include_str!("../migrations/0024_comments_live.sql"),
     ),
+    (
+        "unique_ids",
+        include_str!("../migrations/0025_unique_ids.sql"),
+    ),
+    (
+        "blob_removals",
+        include_str!("../migrations/0026_blob_removals.sql"),
+    ),
+    (
+        "devices_confirm",
+        include_str!("../migrations/0027_devices_confirm.sql"),
+    ),
 ];
 
 /// Anzahl aufbewahrter Backups vor Migrationen.

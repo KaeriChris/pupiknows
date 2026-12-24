@@ -39,12 +39,20 @@ pub struct Current {
     pub token_hash: [u8; 32],
     /// Ein Admin hat das Passwort gesetzt; erst ein eigenes gibt die App frei.
     pub must_change_password: bool,
+    /// Letzte Eingabe des Passworts in dieser Sitzung (Unix-Sekunden).
+    pub confirmed_at: i64,
 }
 
 impl Current {
     /// Prüft ein mitgesendetes CSRF-Token in konstanter Zeit.
     pub fn csrf_ok(&self, sent: &str) -> bool {
         token::ct_eq(self.csrf.as_bytes(), sent.as_bytes())
+    }
+
+    /// Wurde das Passwort in den letzten `secs` Sekunden eingegeben?
+    pub fn confirmed_within(&self, secs: i64) -> bool {
+        // Auch nicht in der Zukunft, falls jemand die Uhr zurückstellt.
+        (0..secs).contains(&(token::now() - self.confirmed_at))
     }
 }
 
@@ -65,9 +73,10 @@ pub struct Info {
     pub current: bool,
 }
 
-fn public_id(token_hash: &[u8]) -> String {
+/// Aus dem CSRF-Token, denn das bleibt, wenn die Sitzung ein neues Token bekommt.
+fn public_id(csrf: &[u8]) -> String {
     let mut input = b"kb-session-id/".to_vec();
-    input.extend_from_slice(token_hash);
+    input.extend_from_slice(csrf);
     let h = token::sha256(&input);
     token::hex(h.get(..12).unwrap_or(&h))
 }
@@ -97,7 +106,7 @@ pub fn create(
     let now = token::now();
     c.execute(
         "INSERT INTO sessions (token_hash, user_id, csrf_token, created_at, last_seen, \
-         client_ip, user_agent) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)",
+         client_ip, user_agent, confirmed_at) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?4)",
         params![
             hash.as_slice(),
             user_id,
@@ -114,6 +123,22 @@ pub fn create(
         params![user_id, MAX_PER_USER],
     )?;
     Ok(token::hex(&raw))
+}
+
+/// Vermerkt, dass gerade das Passwort eingegeben wurde. Die Sitzung bekommt dabei
+/// ein neues Token (ASVS 7.2.4); das CSRF-Token bleibt, damit andere offene Seiten
+/// weiter funktionieren. `None`, wenn es die Sitzung nicht mehr gibt.
+pub fn confirm(c: &Connection, token_hash: &[u8; 32]) -> Result<Option<String>, DbError> {
+    let raw = token::random32().map_err(|e| DbError::Io(std::io::Error::other(e)))?;
+    let n = c.execute(
+        "UPDATE sessions SET token_hash = ?2, confirmed_at = ?3 WHERE token_hash = ?1",
+        params![
+            token_hash.as_slice(),
+            token::sha256(&raw).as_slice(),
+            token::now()
+        ],
+    )?;
+    Ok((n == 1).then(|| token::hex(&raw)))
 }
 
 /// Wer eine Anfrage ausgelöst hat.
@@ -139,7 +164,8 @@ pub fn lookup(
     let row = c
         .query_row(
             "SELECT s.created_at, s.last_seen, s.csrf_token, u.id, u.username, \
-             u.display_name, u.is_admin, v.updated_at, u.must_change_password FROM sessions s \
+             u.display_name, u.is_admin, v.updated_at, u.must_change_password, \
+             s.confirmed_at FROM sessions s \
              JOIN users u ON u.id = s.user_id LEFT JOIN avatars v ON v.user_id = u.id \
              WHERE s.token_hash = ?1 AND u.disabled = 0",
             [hash.as_slice()],
@@ -156,11 +182,12 @@ pub fn lookup(
                         avatar_version: r.get(7)?,
                     },
                     r.get::<_, bool>(8)?,
+                    r.get::<_, i64>(9)?,
                 ))
             },
         )
         .optional()?;
-    let Some((created, last_seen, csrf, user, must_change_password)) = row else {
+    let Some((created, last_seen, csrf, user, must_change_password, confirmed_at)) = row else {
         return Ok(None);
     };
     let now = token::now();
@@ -179,6 +206,7 @@ pub fn lookup(
         csrf: token::hex(&csrf),
         token_hash: hash,
         must_change_password,
+        confirmed_at,
     }))
 }
 
@@ -219,13 +247,16 @@ pub fn delete_others(
 
 /// Beendet eine Sitzung des Kontos anhand ihrer öffentlichen Kennung.
 pub fn delete_by_public_id(c: &Connection, user_id: i64, id: &str) -> Result<bool, DbError> {
-    let mut stmt = c.prepare("SELECT token_hash FROM sessions WHERE user_id = ?1")?;
-    let hashes = stmt
+    let mut stmt = c.prepare("SELECT csrf_token FROM sessions WHERE user_id = ?1")?;
+    let tokens = stmt
         .query_map([user_id], |r| r.get::<_, Vec<u8>>(0))?
         .collect::<Result<Vec<_>, _>>()?;
-    for h in hashes {
-        if token::ct_eq(public_id(&h).as_bytes(), id.as_bytes()) {
-            c.execute("DELETE FROM sessions WHERE token_hash = ?1", [h])?;
+    for csrf in tokens {
+        if token::ct_eq(public_id(&csrf).as_bytes(), id.as_bytes()) {
+            c.execute(
+                "DELETE FROM sessions WHERE user_id = ?1 AND csrf_token = ?2",
+                params![user_id, csrf],
+            )?;
             return Ok(true);
         }
     }
@@ -241,13 +272,13 @@ pub fn list(
 ) -> Result<Vec<Info>, DbError> {
     purge_expired(c, life)?;
     let mut stmt = c.prepare(
-        "SELECT token_hash, created_at, last_seen, client_ip, user_agent FROM sessions \
+        "SELECT token_hash, created_at, last_seen, client_ip, user_agent, csrf_token FROM sessions \
          WHERE user_id = ?1 ORDER BY last_seen DESC",
     )?;
     let rows = stmt.query_map([user_id], |r| {
         let h: Vec<u8> = r.get(0)?;
         Ok(Info {
-            id: public_id(&h),
+            id: public_id(&r.get::<_, Vec<u8>>(5)?),
             current: h.as_slice() == current.as_slice(),
             created: token::format_utc(r.get(1)?),
             last_seen: token::format_utc(r.get(2)?),
@@ -435,8 +466,12 @@ mod tests {
             assert_eq!(all.len(), 2);
             assert_eq!(all.iter().filter(|s| s.current).count(), 1);
             let other = all.iter().find(|s| !s.current).unwrap();
+            // Die Kennung gilt auch, wenn die Sitzung inzwischen ein neues Token hat.
+            let old = lookup(c, &b, LIFE, Origin::Person)?.unwrap().token_hash;
+            let b = confirm(c, &old)?.unwrap();
             assert!(!delete_by_public_id(c, uid + 1, &other.id)?);
             assert!(delete_by_public_id(c, uid, &other.id)?);
+            assert!(!delete_by_public_id(c, uid, &other.id)?);
             assert!(lookup(c, &b, LIFE, Origin::Person)?.is_none());
             let _c = create(c, uid, "10.0.0.3", "C")?;
             assert_eq!(delete_others(c, uid, Some(&cur.token_hash))?, 1);
