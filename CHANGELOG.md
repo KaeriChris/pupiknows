@@ -2,7 +2,7 @@
 
 Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung auf GitHub.
 
-## Noch nicht veröffentlicht
+## 0.1.0-beta.3
 
 Vor allem Schutz vor Datenverlust und vor dem Aussperren. Vor dem Update ein Backup erstellen und herunterladen.
 
@@ -14,6 +14,8 @@ Vor allem Schutz vor Datenverlust und vor dem Aussperren. Vor dem Update ein Bac
 - **Verbindungen:** Wer eine Antwort anfordert und nicht abnimmt, verliert die Verbindung nach 90 Sekunden, sofern darauf nichts anderes läuft.
 - **Notizen und Karten** lassen sich nur noch über ihre eigenen Seiten löschen und nicht mehr mit einer selbst gebauten Anfrage verschieben. Offene Boards bleiben so immer aktuell.
 - **Hilfsprozess:** Liefert er zu viel, endet er sofort statt erst nach dem Zeitlimit.
+
+Noch nicht dabei: zeitgesteuerte Backups, Karten mit Notizen und Dateien verknüpfen.
 
 ## 0.1.0-beta.2
 
