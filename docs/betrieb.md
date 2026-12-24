@@ -321,17 +321,28 @@ Die Version steht in `Cargo.toml` und unten auf jeder Seite. Vorabversionen hei�
 2. In einem PR die Version in `Cargo.toml` erhöhen, einmal `cargo build` laufen lassen (zieht `Cargo.lock` nach) und in `CHANGELOG.md` einen Abschnitt `## <Version>` schreiben.
 3. Nach dem Merge auf GitHub: **Actions → Release → Run workflow**, Branch `main`.
 
-Der Ablauf prüft alles wie die CI, lädt genau das geprüfte Image hoch und legt Git-Tag `v<Version>` und Release an. Am Release hängen die Stückliste (SBOM, CycloneDX) der Rust-Bibliotheken und die Liste der Debian-Pakete im Image. Eine Version, die es schon gibt, oder eine ohne Abschnitt in `CHANGELOG.md` lehnt er ab. Bricht nur das Veröffentlichen ab, reicht „Re-run failed jobs“ (bis 30 Tage danach).
+Der Ablauf prüft alles wie die CI, lädt genau das geprüfte Image hoch, signiert es und legt Git-Tag `v<Version>` und Release an. Am Release hängen die Stückliste (SBOM, CycloneDX) der Rust-Bibliotheken und die Liste der Debian-Pakete im Image. Eine Version, die es schon gibt, oder eine ohne Abschnitt in `CHANGELOG.md` lehnt er ab. Bricht nur das Veröffentlichen ab, reicht „Re-run failed jobs“ (bis 30 Tage danach).
 
 **Image-Tags** (`ghcr.io/kaerichris/pupiknows`, nur für amd64)
 
 | Tag | Bedeutung |
 | --- | --- |
-| `0.1.0-beta.1` | genau diese Version; empfohlen |
+| `0.1.0-beta.2` | genau diese Version; empfohlen |
 | `alpha`, `beta` | neueste Vorabversion dieser Art |
 | `latest` | neueste fertige Version, ab `0.1.0` |
 
-Installieren, aktualisieren und zurückgehen: [`installation.md`](installation.md). Debian-Updates kommen erst mit dem nächsten Release ins Image. Images sind nicht signiert; die Prüfsumme aus dem Release sichert den Inhalt.
+Installieren, aktualisieren und zurückgehen: [`installation.md`](installation.md). Debian-Updates kommen erst mit dem nächsten Release ins Image. Die Prüfsumme aus dem Release sichert den Inhalt.
+
+**Signatur:** Ab `0.1.0-beta.2` signiert der Release-Ablauf jedes Image. Sie belegt, dass genau dieses Image im Ablauf `release.yml` dieses Repositorys auf `main` entstanden ist. Einen eigenen Schlüssel dafür gibt es nicht: GitHub weist sich bei [Sigstore](https://www.sigstore.dev/) aus, und dort steht die Signatur in einem öffentlichen Verzeichnis. Prüfen geht auf jedem Rechner mit der [GitHub CLI](https://cli.github.com/), angemeldet mit einem beliebigen Konto und mit der Prüfsumme aus dem Release:
+
+```sh
+gh attestation verify "oci://ghcr.io/kaerichris/pupiknows@sha256:…" \
+  --repo KaeriChris/pupiknows \
+  --signer-workflow KaeriChris/pupiknows/.github/workflows/release.yml \
+  --source-ref refs/heads/main
+```
+
+Die App selbst prüft die Signatur nicht, und ohne Prüfung läuft alles wie bisher.
 
 ## Schlüssel und Datenbank
 

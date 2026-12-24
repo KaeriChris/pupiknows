@@ -2,12 +2,17 @@
 
 Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung auf GitHub.
 
-## Noch nicht veröffentlicht
+## 0.1.0-beta.2
+
+Boards sind da. Update von `0.1.0-beta.1`, Backup, Einspielen und Rückweg sind am Container durchgespielt. Vor dem Update ein Backup erstellen und herunterladen.
 
 - **Boards:** neu im Arbeitsbereich, mit Listen und Karten zum Ziehen (Maus und Touch) oder per Formular. Karten haben Beschreibung, Termin, Zuständige, Checkliste und Tags, lassen sich als erledigt markieren und stehen in der Suche. Rechte kommen wie überall vom Bereich.
 - **Kommentare:** an jeder Karte, in Markdown. Ändern kann sie nur, wer sie geschrieben hat, löschen auch, wer den Bereich verwaltet.
 - **Live:** Offene Boards zeigen Änderungen anderer sofort. Karten und Notizen melden Änderungen und zeigen, wer sie gerade bearbeitet.
 - **Kontingent:** Admins ändern Speicher und Zahl der Einträge je Konto in der Verwaltung unter „Einstellungen“, ohne Neustart. `KB_QUOTA_GB` und `KB_QUOTA_ENTRIES` sind jetzt die Vorgabe, solange dort nichts eingetragen ist.
+- **Signatur:** Das Image ist jetzt signiert. Wer will, kann damit prüfen, dass es aus diesem Repository stammt (`docs/betrieb.md`, „Versionen und Releases“).
+
+Noch nicht dabei: zeitgesteuerte Backups, Karten mit Notizen und Dateien verknüpfen.
 
 ## 0.1.0-beta.1
 
