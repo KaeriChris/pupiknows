@@ -332,7 +332,7 @@ Der Ablauf prüft alles wie die CI, lädt genau das geprüfte Image hoch, signie
 
 | Tag | Bedeutung |
 | --- | --- |
-| `0.1.0-beta.2` | genau diese Version; empfohlen |
+| `0.1.0-beta.3` | genau diese Version; empfohlen |
 | `alpha`, `beta` | neueste Vorabversion dieser Art |
 | `latest` | neueste fertige Version, ab `0.1.0` |
 
