@@ -137,6 +137,21 @@ pub fn get(
     }))
 }
 
+/// Nummer der aktuellen Version und eigene Rolle, ohne den Text zu lesen.
+pub fn state(c: &Connection, user: i64, id: i64) -> Result<Result<(i64, Role), Denied>, DbError> {
+    let entry = match entries::get(c, user, id, Role::Read)? {
+        Ok(e) if e.kind == Kind::Note => e,
+        Ok(_) => return Ok(Err(Denied::NotFound)),
+        Err(d) => return Ok(Err(d)),
+    };
+    let version = c.query_row(
+        "SELECT coalesce(max(number), 0) FROM note_versions WHERE entry_id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    Ok(spaces::require(c, user, entry.space_id, Role::Read)?.map(|s| (version, s.role)))
+}
+
 /// Ändert Titel und Text (braucht „Schreiben“). `base` ist die Version, auf
 /// der die Änderung beruht.
 pub fn update(

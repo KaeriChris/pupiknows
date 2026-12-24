@@ -3,6 +3,9 @@
 {% block content %}
 <p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a>{% if let Some(i) = id %} › <a href="/notiz/{{ i }}">Notiz</a>{% endif %}</p>
 <h1>{% if id.is_some() %}Notiz bearbeiten{% else %}Neue Notiz{% endif %}</h1>
+{%- if let Some(l) = self.live() %}
+{% include "live.html" %}
+{%- endif %}
 {%- if let Some(m) = error %}
 <p class="alert" role="alert">{{ m }}</p>
 {%- endif %}

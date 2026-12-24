@@ -9,7 +9,7 @@ use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _, path::Path};
 use zeroize::Zeroizing;
 
 use crate::{
-    boards, cards,
+    boards, cards, comments,
     db::{self, Db, DbError},
     entries::{self, Details, NewFile},
     folders, password, spaces, token, users,
@@ -261,6 +261,13 @@ fn seed_board(c: &mut rusqlite::Connection, w: &World) -> Result<Result<(), Seed
         if n == 2 {
             steps.push(cards::assign(c, user, id, user, true)?);
             steps.push(cards::set_due(c, user, id, "2030-04-15")?);
+            steps.push(comments::add(
+                c,
+                user,
+                id,
+                "Holz liegt schon in der Garage.",
+            )?);
+            steps.push(comments::add(c, w.ben, id, "Super, dann **Samstag**?")?);
         }
         steps.push(cards::set_done(c, user, id, n == 4)?);
         if let Some(r) = steps.into_iter().find_map(Result::err) {

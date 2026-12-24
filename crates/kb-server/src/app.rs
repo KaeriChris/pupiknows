@@ -23,6 +23,7 @@ use crate::{
     extract::Extractor,
     headers::{HeaderPolicy, security_headers},
     karte,
+    live::{self, Live},
     net::{AccessPolicy, SharedPolicy, Verdict},
     notiz, notiz_verlauf, ordner, pages, regel_konflikte, regeln, setup,
     store::{Phase, Store},
@@ -52,6 +53,8 @@ pub struct AppState {
     pub extractor: Extractor,
     /// Laufendes Backup und letztes Ergebnis.
     pub backups: admin_backup::Jobs,
+    /// Offene Seiten, die Änderungen sofort zeigen.
+    pub live: Arc<Live>,
 }
 
 impl AppState {
@@ -205,6 +208,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/notiz/{id}/bearbeiten",
             get(notiz::edit_page).merge(post(notiz::save).layer(DefaultBodyLimit::max(NOTE_LIMIT))),
         )
+        .route("/notiz/{id}/live", get(live::note))
         .route("/notiz/{id}/loeschen", post(notiz::delete))
         .route("/notiz/{id}/verlauf", get(notiz_verlauf::history))
         .route("/notiz/{id}/version/{number}", get(notiz_verlauf::version))
@@ -221,6 +225,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(boardseite::new_page).post(boardseite::create),
         )
         .route("/board/{id}", get(boardseite::page))
+        .route("/board/{id}/live", get(live::board))
         .route("/board/{id}/name", post(boardseite::rename))
         .route("/board/{id}/loeschen", post(boardseite::delete))
         .route("/board/{id}/listen", post(boardseite::add_list))
@@ -231,6 +236,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/karte/{id}",
             get(karte::page).merge(post(karte::save).layer(DefaultBodyLimit::max(CARD_LIMIT))),
+        )
+        .route("/karte/{id}/live", get(live::card))
+        .route(
+            "/karte/{id}/kommentare",
+            post(karte::add_comment).layer(DefaultBodyLimit::max(CARD_LIMIT)),
+        )
+        .route(
+            "/karte/{id}/kommentare/{comment}",
+            post(karte::edit_comment).layer(DefaultBodyLimit::max(CARD_LIMIT)),
+        )
+        .route(
+            "/karte/{id}/kommentare/{comment}/loeschen",
+            post(karte::delete_comment),
         )
         .route("/karte/{id}/termin", post(karte::due))
         .route("/karte/{id}/erledigt", post(karte::set_done))

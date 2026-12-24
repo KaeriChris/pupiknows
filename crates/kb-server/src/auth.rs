@@ -14,9 +14,10 @@ use zeroize::Zeroizing;
 
 use crate::{
     app::{AppState, ClientIp},
+    live,
     pages::{self, Layout},
     password::{self, Verified},
-    session::{self, Current},
+    session::{self, Current, Origin},
     store::Phase,
     throttle, users,
 };
@@ -66,6 +67,24 @@ fn same_origin(h: &HeaderMap) -> bool {
         .is_some_and(|o| o.eq_ignore_ascii_case(host))
 }
 
+/// Kopfzeile von live.js, wenn es eine Seite von selbst neu holt.
+const LIVE_HEADER: &str = "x-kb-live";
+
+/// Strom für die Live-Aktualisierung ([`live`])?
+fn is_live(path: &str) -> bool {
+    path.ends_with("/live")
+}
+
+/// Was die Seite von selbst holt (auch neue Profilbilder auf einem Board), hält niemanden angemeldet: Sonst liefe eine
+/// Sitzung nie ab, solange irgendwo ein Board offen steht.
+fn request_origin(path: &str, headers: &HeaderMap) -> Origin {
+    if is_live(path) || path.starts_with("/bild/profil/") || headers.contains_key(LIVE_HEADER) {
+        Origin::Page
+    } else {
+        Origin::Person
+    }
+}
+
 /// Höchstdauer der Sitzungsprüfung in [`gate`].
 const SESSION_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -99,13 +118,17 @@ pub async fn gate(State(state): State<Arc<AppState>>, mut req: Request, next: Ne
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let Some(cookie) = session::read_cookie(req.headers()) else {
+        if is_live(path) {
+            return live::ended();
+        }
         return redirect_or(get, "/anmelden", StatusCode::UNAUTHORIZED);
     };
     let life = state.config.session;
+    let origin = request_origin(path, req.headers());
     // Eigenes Zeitlimit: die Prüfung liegt außerhalb des Anfrage-Zeitlimits der Routen.
     let lookup = tokio::time::timeout(
         SESSION_LOOKUP_TIMEOUT,
-        db.call(move |c| session::lookup(c, &cookie, life)),
+        db.call(move |c| session::lookup(c, &cookie, life, origin)),
     )
     .await;
     let Ok(lookup) = lookup else {
@@ -121,13 +144,20 @@ pub async fn gate(State(state): State<Arc<AppState>>, mut req: Request, next: Ne
                 return pages::forbidden(&state, &current);
             }
             if current.must_change_password && !allowed_before_change(path) {
+                if is_live(path) {
+                    return live::ended();
+                }
                 return redirect_or(get, PASSWORD_PATH, StatusCode::FORBIDDEN);
             }
             req.extensions_mut().insert(current);
             next.run(req).await
         }
         Ok(None) => {
-            let mut res = redirect_or(get, "/anmelden", StatusCode::UNAUTHORIZED);
+            let mut res = if is_live(path) {
+                live::ended()
+            } else {
+                redirect_or(get, "/anmelden", StatusCode::UNAUTHORIZED)
+            };
             if let Some(v) = session::clear_cookie(session::COOKIE) {
                 res.headers_mut().append(header::SET_COOKIE, v);
             }
@@ -183,7 +213,8 @@ pub async fn login_page(State(state): State<Arc<AppState>>, headers: HeaderMap) 
     }
     if let (Some(db), Some(cookie)) = (state.store.db(), session::read_cookie(&headers)) {
         let life = state.config.session;
-        if let Ok(Some(_)) = db.call(move |c| session::lookup(c, &cookie, life)).await {
+        let found = db.call(move |c| session::lookup(c, &cookie, life, Origin::Person));
+        if let Ok(Some(_)) = found.await {
             return Redirect::to("/").into_response();
         }
     }

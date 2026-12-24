@@ -60,6 +60,8 @@ pub struct Board {
     pub title: String,
     /// Bereich mit der eigenen Rolle.
     pub space: Space,
+    /// Zählt jede Änderung am Board und an seinen Karten.
+    pub revision: i64,
 }
 
 /// Eine Liste.
@@ -78,17 +80,22 @@ pub fn get(
     id: i64,
     need: Role,
 ) -> Result<Result<Board, Denied>, DbError> {
-    let found: Option<(i64, String)> = c
+    let found: Option<(i64, String, i64)> = c
         .query_row(
-            "SELECT space_id, title FROM boards WHERE id = ?1",
+            "SELECT space_id, title, revision FROM boards WHERE id = ?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((space, title)) = found else {
+    let Some((space, title, revision)) = found else {
         return Ok(Err(Denied::NotFound));
     };
-    Ok(spaces::require(c, user, space, need)?.map(|space| Board { id, title, space }))
+    Ok(spaces::require(c, user, space, need)?.map(|space| Board {
+        id,
+        title,
+        space,
+        revision,
+    }))
 }
 
 /// Board einer Liste, wenn `user` dort mindestens `need` darf.

@@ -20,7 +20,9 @@ use crate::{
     boards,
     db::{Db, DbError},
     eintrag::space_label,
-    entries, markdown,
+    entries,
+    live::LiveView,
+    markdown,
     notes::{self, Content, Note, Saved},
     notiz_verlauf::{Compared, author_label, compare},
     pages::{self, Layout, Section},
@@ -76,6 +78,7 @@ struct NotePage {
     version: i64,
     html: String,
     can_write: bool,
+    live: LiveView,
     /// Tags mit kodierter Adresse.
     tags: Vec<(String, String)>,
     tags_action: String,
@@ -108,6 +111,14 @@ struct FormPage {
     /// Version, auf der die Änderung beruht (nur beim Bearbeiten).
     stand: i64,
     conflict: Option<Conflict>,
+}
+
+impl FormPage {
+    /// Beim Bearbeiten: Hinweis, wer die Notiz noch offen hat.
+    fn live(&self) -> Option<LiveView> {
+        self.id
+            .map(|id| LiveView::editing(format!("/notiz/{id}/live"), self.stand))
+    }
 }
 
 /// Jemand hat gespeichert, während das Formular offen war.
@@ -515,6 +526,7 @@ async fn show(
             updated: (e.updated_at != e.created_at).then(|| token::format_utc(e.updated_at)),
             html: markdown::render(&note.body),
             can_write,
+            live: LiveView::new(format!("/notiz/{id}/live"), note.version),
             tags: crate::tags::with_urls(tags),
             tags_action: format!("/eintrag/{id}/tags"),
             suggestions,

@@ -1,0 +1,4 @@
+{#- Platz für „bearbeitet gerade“ und „wurde geändert“, gefüllt von live.js.
+    Erwartet: l (live::LiveView), layout. -#}
+<div class="live" role="status" data-live="{{ l.url }}" data-revision="{{ l.revision }}"{% if l.editing %} data-editing{% endif %}></div>
+<script src="{{ layout.static_base }}/live.js" defer></script>

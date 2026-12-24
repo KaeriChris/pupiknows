@@ -139,7 +139,7 @@ Die App ist dann unter `https://kb.home.arpa/` erreichbar. Bei `KB_TRUSTED_PROXI
 
 Die App prüft das Netz des Clients nur anhand dessen, was der Proxy meldet. Er muss also die **echte Quelladresse** sehen. Bei Rootless-Docker mit dem Standard-Porttreiber und bei Aufrufen über `localhost` sieht er stattdessen die Gateway-Adresse des Docker-Netzes, und die gilt der App als privat. Die Regel `@gateway` weist solche Verbindungen ab; ohne sie wäre die App auf einem Server am Internet für jeden erreichbar.
 
-Andere Proxys müssen diese Sperre ebenfalls haben, `Host` unverändert weitergeben, `X-Forwarded-For` setzen und große Uploads zulassen (nginx: `client_max_body_size 512m`, `proxy_request_buffering off`).
+Andere Proxys müssen diese Sperre ebenfalls haben, `Host` unverändert weitergeben, `X-Forwarded-For` setzen und große Uploads zulassen (nginx: `client_max_body_size 512m`, `proxy_request_buffering off`). Für die Live-Aktualisierung darf der Proxy Antworten nicht sammeln und ruhige Verbindungen erst nach mehr als 30 Sekunden trennen; Caddy und nginx tun das ohne weitere Einstellung.
 
 ## Update
 

@@ -9,6 +9,7 @@ use std::{
 };
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, backup::Backup};
+use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -75,6 +76,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ),
     ("charsets", include_str!("../migrations/0022_charsets.sql")),
     ("boards", include_str!("../migrations/0023_boards.sql")),
+    (
+        "comments_live",
+        include_str!("../migrations/0024_comments_live.sql"),
+    ),
 ];
 
 /// Anzahl aufbewahrter Backups vor Migrationen.
@@ -144,6 +149,8 @@ pub struct Db {
     base_quota: Quota,
     custom_quota: Arc<RwLock<Custom>>,
     waiting_parts: Arc<Waiting>,
+    /// Zählt Aufrufe, die etwas geändert haben.
+    changes: watch::Sender<u64>,
 }
 
 impl Db {
@@ -170,6 +177,7 @@ impl Db {
             base_quota: Quota::default(),
             custom_quota: Arc::new(RwLock::new(custom_quota)),
             waiting_parts: Arc::default(),
+            changes: watch::Sender::new(0),
         })
     }
 
@@ -222,6 +230,12 @@ impl Db {
         &self.blobs
     }
 
+    /// Meldet sich nach jedem Aufruf, der irgendetwas geändert hat. Was es war,
+    /// muss der Empfänger selbst nachsehen.
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
     /// Führt eine Funktion mit der Verbindung in einem Blocking-Thread aus.
     pub async fn call<T, F>(&self, f: F) -> Result<T, DbError>
     where
@@ -229,11 +243,17 @@ impl Db {
         F: FnOnce(&mut Connection) -> Result<T, DbError> + Send + 'static,
     {
         let conn = self.conn.clone();
+        let changes = self.changes.clone();
         tokio::task::spawn_blocking(move || {
             let mut guard = conn
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            f(&mut guard)
+            let before = guard.total_changes();
+            let res = f(&mut guard);
+            if guard.total_changes() != before {
+                changes.send_modify(|n| *n = n.wrapping_add(1));
+            }
+            res
         })
         .await
         .map_err(|e| DbError::Io(std::io::Error::other(e)))?
