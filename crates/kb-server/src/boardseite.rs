@@ -267,7 +267,7 @@ pub async fn page(
     let loaded = db
         .call(move |c| {
             Ok(match boards::get(c, uid, id, Role::Read)? {
-                Ok(b) => Ok((b, boards::lists(c, id)?, cards::on_board(c, id)?)),
+                Ok(b) => Ok((b, boards::lists(c, id)?, cards::on_board(c, uid, id)?)),
                 Err(d) => Err(d),
             })
         })

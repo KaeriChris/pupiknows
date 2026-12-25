@@ -112,7 +112,7 @@ pub fn get(
 }
 
 /// Merkt sich eine Änderung an der Karte und an ihrem Board.
-fn touch(c: &Connection, card: &Card) -> Result<(), DbError> {
+pub fn touch(c: &Connection, card: &Card) -> Result<(), DbError> {
     c.execute(
         "UPDATE entries SET updated_at = ?2 WHERE id = ?1",
         params![card.entry.id, token::now()],
@@ -524,6 +524,8 @@ pub struct Row {
     pub checks: i64,
     /// Kommentare.
     pub comments: i64,
+    /// Verknüpfte Notizen und Dateien, die das Konto lesen darf.
+    pub links: i64,
     /// Tags.
     pub tags: Vec<String>,
     /// Zuständige.
@@ -531,8 +533,8 @@ pub struct Row {
 }
 
 /// Alle Karten eines Boards, je Liste von oben nach unten. Rechte prüft der
-/// Aufrufer mit [`boards::get`].
-pub fn on_board(c: &Connection, board: i64) -> Result<Vec<Row>, DbError> {
+/// Aufrufer mit [`boards::get`]; `user` zählt nur bei den Verknüpfungen.
+pub fn on_board(c: &Connection, user: i64, board: i64) -> Result<Vec<Row>, DbError> {
     const CARDS: &str = "cards k JOIN board_lists l ON l.id = k.list_id AND l.board_id = ?1";
     let mut tags: HashMap<i64, Vec<String>> = HashMap::new();
     let mut stmt = c.prepare(&format!(
@@ -552,6 +554,17 @@ pub fn on_board(c: &Connection, board: i64) -> Result<Vec<Row>, DbError> {
     for row in stmt.query_map([board], |r| Ok((r.get(3)?, person(r)?)))? {
         let (id, p) = row?;
         members.entry(id).or_default().push(p);
+    }
+    let mut links: HashMap<i64, i64> = HashMap::new();
+    let mut stmt = c.prepare(&format!(
+        "SELECT x.card_id, count(*) FROM board_lists l JOIN cards k ON k.list_id = l.id \
+         JOIN card_links x ON x.card_id = k.entry_id JOIN entries e ON e.id = x.entry_id \
+         WHERE l.board_id = ?2 AND e.space_id IN ({}) GROUP BY x.card_id",
+        spaces::READABLE_IDS_SQL
+    ))?;
+    for row in stmt.query_map([user, board], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        let (id, n) = row?;
+        links.insert(id, n);
     }
     let mut stmt = c.prepare(&format!(
         "SELECT k.entry_id, k.list_id, e.title, k.due_date, {OVERDUE}, k.done_at IS NOT NULL, \
@@ -575,6 +588,7 @@ pub fn on_board(c: &Connection, board: i64) -> Result<Vec<Row>, DbError> {
             checked: r.get(7)?,
             checks: r.get(8)?,
             comments: r.get(9)?,
+            links: links.remove(&id).unwrap_or_default(),
             tags: tags.remove(&id).unwrap_or_default(),
             members: members.remove(&id).unwrap_or_default(),
         })
@@ -640,7 +654,7 @@ pub(crate) mod tests {
 
     /// Titel je Liste.
     fn layout(c: &Connection, w: &World) -> Vec<Vec<String>> {
-        let rows = on_board(c, w.board).unwrap();
+        let rows = on_board(c, w.anna, w.board).unwrap();
         let of = |l: i64| {
             let cards = rows.iter().filter(|r| r.list_id == l);
             cards.map(|r| r.title.clone()).collect()
@@ -894,7 +908,7 @@ pub(crate) mod tests {
             let now = get(c, w.anna, k, Role::Read)?.unwrap();
             assert_eq!((now.version, now.overdue), (3, true));
             set_done(c, w.anna, k, true)?.unwrap();
-            assert!(!on_board(c, w.board)?[0].overdue);
+            assert!(!on_board(c, w.anna, w.board)?[0].overdue);
             assert_eq!(
                 set_due(c, w.anna, k, "2021-02-29")?,
                 Err(Refused::No(BAD_DATE))
@@ -922,7 +936,7 @@ pub(crate) mod tests {
             assign(c, w.anna, k, w.bob, true)?.unwrap();
             assign(c, w.anna, k, w.anna, true)?.unwrap();
             assert_eq!(names(c), ["anna", "bob"]);
-            assert_eq!(on_board(c, w.board)?[0].members.len(), 2);
+            assert_eq!(on_board(c, w.anna, w.board)?[0].members.len(), 2);
             assign(c, w.anna, k, w.anna, false)?.unwrap();
             let can: Vec<_> = assignable(c, w.space)?.into_iter().map(|p| p.id).collect();
             assert_eq!(can, [w.anna, w.bob]);
@@ -949,7 +963,7 @@ pub(crate) mod tests {
                 not_found
             );
             change_check(c, w.anna, a, id, done)?.unwrap();
-            let row = &on_board(c, w.board)?[0];
+            let row = &on_board(c, w.anna, w.board)?[0];
             assert_eq!((row.checked, row.checks), (1, 2));
             assert_eq!(add_check(c, w.anna, a, "")?, Err(Refused::No(BAD_CHECK)));
             for _ in 2..MAX_CHECKS {

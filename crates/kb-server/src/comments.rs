@@ -236,7 +236,10 @@ mod tests {
                 add(c, w.anna, k, "x")?.unwrap();
             }
             assert_eq!(add(c, w.anna, k, "x")?, Err(Refused::No(TOO_MANY)));
-            assert_eq!(cards::on_board(c, w.board)?[0].comments, MAX_COMMENTS);
+            assert_eq!(
+                cards::on_board(c, w.anna, w.board)?[0].comments,
+                MAX_COMMENTS
+            );
             // Ohne Konto bleibt der Kommentar stehen und gehört niemandem mehr.
             users::delete(c, w.bob)?;
             assert!(of_card(c, k)?[0].author.is_none());

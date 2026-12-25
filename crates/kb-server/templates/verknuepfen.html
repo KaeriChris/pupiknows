@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Verknüpfen: {{ title }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/karte/{{ id }}#verknuepft">Zurück zur Karte</a></p>
+<h1 class="entry-title">{{ title }}</h1>
+<p class="lead">Notiz oder Datei mit dieser Karte verknüpfen</p>
+<search>
+  <form method="get" action="/karte/{{ id }}/verknuepfen" class="search-form">
+    <label class="sr-only" for="q">Suchbegriffe</label>
+    <input type="search" id="q" name="q" value="{{ q }}" maxlength="200" autocomplete="off" placeholder="Titel, Tag oder Text">
+    <button type="submit" class="btn">Suchen</button>
+  </form>
+</search>
+{%- if let Some(e) = error %}
+<p class="alert" role="alert">{{ e }}</p>
+{%- else %}
+<section class="card">
+  <h2>{% if q.is_empty() %}Zuletzt geändert{% else %}Treffer{% endif %}</h2>
+  {%- if offers.is_empty() %}
+  <div class="empty" role="status">Nichts gefunden, was noch nicht verknüpft ist.</div>
+  {%- else %}
+  <ul class="link-list">
+    {%- for o in offers %}
+    <li>
+      <span><a href="{{ o.target.href }}">{{ o.target.title }}</a> <span class="hint">{{ o.target.kind }} · {{ o.target.space }} · geändert {{ o.when }}</span></span>
+      <form method="post" action="/karte/{{ id }}/verknuepfen">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="entry" value="{{ o.target.id }}">
+        <button name="on" value="ja" class="btn-quiet" aria-label="Mit „{{ o.target.title }}“ verknüpfen">Verknüpfen</button>
+      </form>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- if more %}
+  <p class="hint">Es gibt noch mehr. Ein weiteres Suchwort grenzt die Treffer ein.</p>
+  {%- endif %}
+  {%- endif %}
+  <p class="hint">Eine Verknüpfung gibt keine Rechte: Sie ist nur für Personen zu sehen, die sowohl die Karte als auch die Notiz oder Datei öffnen dürfen.</p>
+</section>
+{%- endif %}
+{% endblock %}

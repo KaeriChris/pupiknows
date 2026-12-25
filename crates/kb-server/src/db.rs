@@ -92,6 +92,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "devices_confirm",
         include_str!("../migrations/0027_devices_confirm.sql"),
     ),
+    (
+        "card_links",
+        include_str!("../migrations/0028_card_links.sql"),
+    ),
 ];
 
 /// Anzahl aufbewahrter Backups vor Migrationen.

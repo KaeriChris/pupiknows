@@ -21,6 +21,7 @@ use crate::{
     db::{Db, DbError},
     eintrag::space_label,
     entries,
+    links::{self, CardRef},
     live::LiveView,
     markdown,
     notes::{self, Content, Note, Saved},
@@ -82,6 +83,8 @@ struct NotePage {
     /// Tags mit kodierter Adresse.
     tags: Vec<(String, String)>,
     tags_action: String,
+    /// Karten, die diese Notiz verwenden.
+    used_by: Vec<CardRef>,
     suggestions: Vec<String>,
     notice: Option<&'static str>,
     error: Option<&'static str>,
@@ -498,7 +501,7 @@ async fn show(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let uid = current.user.id;
-    let tag_data = db
+    let extra = db
         .call(move |c| {
             let tags = crate::tags::of_entry(c, id)?;
             let suggestions = if can_write {
@@ -506,10 +509,10 @@ async fn show(
             } else {
                 Vec::new()
             };
-            Ok((tags, suggestions))
+            Ok((tags, suggestions, links::cards_of(c, uid, id)?))
         })
         .await;
-    let (tags, suggestions) = match tag_data {
+    let (tags, suggestions, used_by) = match extra {
         Ok(v) => v,
         Err(e) => return db_error(&e),
     };
@@ -529,6 +532,7 @@ async fn show(
             live: LiveView::new(format!("/notiz/{id}/live"), note.version),
             tags: crate::tags::with_urls(tags),
             tags_action: format!("/eintrag/{id}/tags"),
+            used_by,
             suggestions,
             notice,
             error,

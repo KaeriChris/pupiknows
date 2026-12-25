@@ -32,6 +32,7 @@ use crate::{
     entries::{self, Entry, Kind, PREVIEW_TYPES},
     extract::{Kind as TextKind, Preview},
     folders::{self, Refusal},
+    links::{self, CardRef},
     pages::{self, Layout, Section},
     parts::{self, Why},
     previews,
@@ -133,6 +134,8 @@ struct EntryPage {
     tags: Vec<(String, String)>,
     /// Ziel der Tag-Formulare.
     tags_action: String,
+    /// Karten, die diese Datei verwenden.
+    used_by: Vec<CardRef>,
     /// Vorschläge für neue Tags.
     suggestions: Vec<String>,
     notice: Option<&'static str>,
@@ -226,6 +229,7 @@ struct Loaded {
     place: Place,
     related: parts::Related,
     tags: Vec<String>,
+    used_by: Vec<CardRef>,
     suggestions: Vec<String>,
 }
 
@@ -391,6 +395,7 @@ async fn load(db: &crate::db::Db, user: i64, id: i64) -> Result<Result<Loaded, D
         let place = load_place(c, &entry)?;
         let related = parts::related(c, id)?;
         let tags = crate::tags::of_entry(c, id)?;
+        let used_by = links::cards_of(c, user, id)?;
         let suggestions = if space.role >= Role::Write {
             crate::tags::suggestions(c, user)?
         } else {
@@ -405,6 +410,7 @@ async fn load(db: &crate::db::Db, user: i64, id: i64) -> Result<Result<Loaded, D
             place,
             related,
             tags,
+            used_by,
             suggestions,
         }))
     })
@@ -494,6 +500,7 @@ async fn show(
             parts_hint,
             tags: crate::tags::with_urls(l.tags),
             tags_action: format!("/eintrag/{id}/tags"),
+            used_by: l.used_by,
             suggestions: l.suggestions,
             show_text: !(viewer == Viewer::Json && matches!(l.text, texts::State::Ready { .. })),
             text: l.text,

@@ -183,6 +183,8 @@ pub struct Filter {
     pub from: Option<String>,
     /// Spätestes Datum, einschließlich.
     pub to: Option<String>,
+    /// Nur Notizen und Dateien, die noch nicht an dieser Karte hängen.
+    pub linkable_to: Option<i64>,
 }
 
 impl Filter {
@@ -222,6 +224,13 @@ impl Filter {
             if let Some(id) = id {
                 out.push(format!("{column} = {}", bind(Value::Integer(id))));
             }
+        }
+        if let Some(card) = self.linkable_to {
+            let p = bind(Value::Integer(card));
+            out.push(format!(
+                "e.kind IN ('note', 'file') AND NOT EXISTS (SELECT 1 FROM card_links x \
+                 WHERE x.card_id = {p} AND x.entry_id = e.id)"
+            ));
         }
         for (op, date) in [(">=", &self.from), ("<=", &self.to)] {
             if let Some(d) = date {

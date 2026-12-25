@@ -37,6 +37,7 @@ mod health;
 mod images;
 mod karte;
 mod keys;
+mod links;
 mod live;
 mod lock;
 mod markdown;
@@ -72,6 +73,7 @@ mod token;
 mod upload;
 mod users;
 mod vault;
+mod verknuepfen;
 mod views;
 
 use std::{
