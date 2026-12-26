@@ -72,6 +72,34 @@
   </form>
   {%- endif %}
 </section>
+
+<section class="card" id="verknuepft">
+  <h2>Notizen und Dateien{% if !links.is_empty() %} <span class="badge">{{ links.len() }}</span>{% endif %}</h2>
+  {%- if links.is_empty() %}
+  <p class="hint">Noch nichts verknüpft.</p>
+  {%- else %}
+  <ul class="link-list">
+    {%- for t in links %}
+    <li>
+      <span><a href="{{ t.href }}">{{ t.title }}</a> <span class="hint">{{ t.kind }} · {{ t.space }}</span></span>
+      {%- if can_write %}
+      <form method="post" action="/karte/{{ id }}/verknuepfen">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="entry" value="{{ t.id }}">
+        <button name="on" value="nein" class="tag-remove" aria-label="Verknüpfung mit „{{ t.title }}“ lösen">×</button>
+      </form>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if can_write %}
+  <form method="get" action="/karte/{{ id }}/verknuepfen" class="inline-form">
+    <label>Verknüpfen mit <input type="search" name="q" maxlength="200" autocomplete="off" placeholder="Titel, Tag oder Text"></label>
+    <button type="submit" class="btn-quiet">Suchen</button>
+  </form>
+  {%- endif %}
+</section>
 {% include "tags_card.html" %}
 
 <section class="card" id="kommentare">

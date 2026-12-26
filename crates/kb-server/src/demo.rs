@@ -12,7 +12,7 @@ use crate::{
     boards, cards, comments,
     db::{self, Db, DbError},
     entries::{self, Details, NewFile},
-    folders, password, spaces, token, users,
+    folders, links, password, spaces, token, users,
 };
 
 /// Demo-Konten: Benutzername, Anzeigename, Passwort, Admin.
@@ -229,6 +229,13 @@ const CARDS: [SampleCard; 5] = [
     (2, "Zaun streichen", "Zaun", "", &[]),
 ];
 
+/// Dateien eines Bereichs.
+fn files_in(c: &rusqlite::Connection, space: i64) -> Result<Vec<i64>, DbError> {
+    let mut stmt = c.prepare("SELECT id FROM entries WHERE space_id = ?1 AND kind = 'file'")?;
+    let rows = stmt.query_map([space], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Legt das Beispiel-Board an.
 fn seed_board(c: &mut rusqlite::Connection, w: &World) -> Result<Result<(), SeedError>, DbError> {
     let failed = |_| SeedError("Board nicht angelegt".into());
@@ -259,6 +266,10 @@ fn seed_board(c: &mut rusqlite::Connection, w: &World) -> Result<Result<(), Seed
             steps.push(cards::assign(c, user, id, w.ben, true)?);
         }
         if n == 2 {
+            // Plan und Bild aus demselben Bereich.
+            for file in files_in(c, w.garden)? {
+                steps.push(links::set(c, user, id, file, true)?);
+            }
             steps.push(cards::assign(c, user, id, user, true)?);
             steps.push(cards::set_due(c, user, id, "2030-04-15")?);
             steps.push(comments::add(

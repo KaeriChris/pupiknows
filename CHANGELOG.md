@@ -2,6 +2,10 @@
 
 Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung auf GitHub.
 
+## Noch nicht veröffentlicht
+
+- **Karten verknüpfen:** Eine Karte lässt sich mit Notizen und Dateien verknüpfen, gesucht wird direkt von der Karte aus. Notizen und Dateien zeigen unter „Verwendet in“, welche Karten sie nutzen, das Board zeigt die Zahl der Verknüpfungen. Eine Verknüpfung gibt keine Rechte: Zu sehen ist sie nur für Personen, die beide Seiten öffnen dürfen.
+
 ## 0.1.0-beta.3
 
 Vor allem Schutz vor Datenverlust und vor dem Aussperren. Vor dem Update ein Backup erstellen und herunterladen.

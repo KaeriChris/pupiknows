@@ -30,7 +30,7 @@ use crate::{
     store::{Phase, Store},
     suche, tagseite,
     throttle::Throttle,
-    upload,
+    upload, verknuepfen,
 };
 
 /// Gemeinsamer Zustand aller Handler.
@@ -261,6 +261,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/karte/{id}/erledigt", post(karte::set_done))
         .route("/karte/{id}/verschieben", post(karte::move_to))
         .route("/karte/{id}/zustaendig", post(karte::assign))
+        .route(
+            "/karte/{id}/verknuepfen",
+            get(verknuepfen::page).post(verknuepfen::set),
+        )
         .route("/karte/{id}/checkliste", post(karte::add_check))
         .route("/karte/{id}/checkliste/{check}", post(karte::set_check))
         .route(

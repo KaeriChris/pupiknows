@@ -22,7 +22,7 @@ use crate::{
     rules::FileType,
     search::{self, Choices, Filter, Form as Art, Found, Shown},
     session::Current,
-    slots::Slots,
+    slots::{Slot, Slots},
     spaces, tags, text, token, views,
 };
 
@@ -173,6 +173,7 @@ impl Search {
             person: id(&input.person),
             from,
             to,
+            linkable_to: None,
         };
         if tag.is_some() && filter.tag.is_none() {
             error = Some("Bitte nur einen Tag eingeben, höchstens 50 Zeichen und ohne Komma.");
@@ -351,6 +352,22 @@ fn results(found: Found, words: &[String], search: &Search, page: usize) -> Resu
     }
 }
 
+/// Wartet auf einen Platz für eine Suche. `None`: [`busy`] antworten.
+pub async fn slot(user: i64) -> Option<Slot> {
+    SLOTS.take(user, WAIT).await
+}
+
+/// Antwort, wenn kein Platz frei wurde.
+pub fn busy(state: &AppState, current: &Current) -> Response {
+    pages::error_page(
+        state,
+        current,
+        StatusCode::TOO_MANY_REQUESTS,
+        "Bitte kurz warten",
+        "Gerade laufen zu viele Suchen. Versuche es gleich noch einmal.",
+    )
+}
+
 /// Suchseite. Die Eingabe steht in der Adresse, damit „Zurück“ und Lesezeichen
 /// gehen; das Protokoll der App enthält sie nicht.
 pub async fn page(
@@ -371,14 +388,8 @@ pub async fn page(
         - 1;
     let (search, words, error) = Search::parse(&input);
     let wanted = error.is_none() && (!words.is_empty() || !search.filter.is_empty());
-    let Some(slot) = SLOTS.take(uid, WAIT).await else {
-        return pages::error_page(
-            &state,
-            &current,
-            StatusCode::TOO_MANY_REQUESTS,
-            "Bitte kurz warten",
-            "Gerade laufen zu viele Suchen. Versuche es gleich noch einmal.",
-        );
+    let Some(slot) = slot(uid).await else {
+        return busy(&state, &current);
     };
     let shown = search.clone();
     let res: Result<_, DbError> = async {

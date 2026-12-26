@@ -19,7 +19,7 @@ use crate::{
     cards::{self, Card, Check, CheckChange, Person, Place},
     comments::{self, Comment},
     eintrag::space_label,
-    entries,
+    entries, links,
     live::LiveView,
     markdown,
     notes::Saved,
@@ -30,6 +30,7 @@ use crate::{
     spaces::Role,
     suche::german_date,
     tags, token,
+    verknuepfen::TargetView,
 };
 
 #[derive(Template)]
@@ -56,6 +57,8 @@ struct CardPage {
     suggestions: Vec<String>,
     draft: Draft,
     max: usize,
+    /// Verknüpfte Notizen und Dateien, die das Konto lesen darf.
+    links: Vec<TargetView>,
     comments: Vec<CommentView>,
     /// Text für „Neuer Kommentar“, wenn er nicht gespeichert werden konnte.
     new_comment: CommentDraft,
@@ -182,16 +185,17 @@ async fn show(
                 cards::checks(c, id)?,
                 tags::of_entry(c, id)?,
                 comments::of_card(c, id)?,
+                links::of_card(c, uid, id)?,
             );
             Ok(Ok((card, lists, members, others, suggestions, rest)))
         })
         .await;
-    let (card, lists, members, others, suggestions, (checks, tag_list, all_comments)) = match loaded
-    {
-        Ok(Ok(v)) => v,
-        Ok(Err(d)) => return refused(state, current, d.into(), false),
-        Err(e) => return db_error(&e),
-    };
+    let (card, lists, members, others, suggestions, (checks, tag_list, all_comments, linked)) =
+        match loaded {
+            Ok(Ok(v)) => v,
+            Ok(Err(d)) => return refused(state, current, d.into(), false),
+            Err(e) => return db_error(&e),
+        };
     // Der neue Stand ist jetzt zu sehen, erst ab hier darf er ersetzt werden.
     if let Some(d) = drafts
         .card
@@ -229,6 +233,7 @@ async fn show(
             tags_action: format!("/eintrag/{id}/tags"),
             suggestions,
             max: cards::MAX_BODY,
+            links: linked.into_iter().map(TargetView::from).collect(),
             comments,
             new_comment: drafts.comment.unwrap_or_default(),
             max_comment: comments::MAX_BODY,

@@ -1,0 +1,15 @@
+{#- Karten, die eine Notiz oder Datei verwenden. Erwartet: used_by. -#}
+{%- if !used_by.is_empty() %}
+<section class="card">
+  <h2>Verwendet in</h2>
+  <ul class="link-list">
+    {%- for k in used_by %}
+    <li><span><a href="/karte/{{ k.id }}">{{ k.title }}</a> <span class="hint">Karte · {{ k.board }}</span></span>
+      {%- if k.done %} <span class="badge">erledigt</span>{% endif %}</li>
+    {%- endfor %}
+  </ul>
+  {%- if used_by.len() >= crate::links::MAX_CARDS %}
+  <p class="hint">Mehr als 100 Karten stehen hier nicht.</p>
+  {%- endif %}
+</section>
+{%- endif %}
