@@ -175,6 +175,11 @@ impl Recent {
         Some((query, before))
     }
 
+    /// Eingabe einer Suche, ohne sie als gezeigt zu merken.
+    pub fn query(&self, session: Session, id: &str) -> Option<SearchQuery> {
+        self.lock().get(&session)?.find(id).map(|s| s.query.clone())
+    }
+
     /// Von der Seite dieser Suche ging es weiter, zu einem Eintrag oder einer neuen
     /// Suche. So führt „Zurück“ auch mit mehreren Tabs zur richtigen.
     pub fn opened_from(&self, session: Session, id: &str) {

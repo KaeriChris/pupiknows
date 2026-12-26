@@ -6,6 +6,7 @@ mod access;
 mod account;
 mod admin;
 mod admin_backup;
+mod aehnlich;
 mod app;
 mod assets;
 mod auth;
@@ -26,6 +27,7 @@ mod devices;
 mod diff;
 mod download;
 mod eintrag;
+mod embedder;
 mod entries;
 mod extract;
 mod fold;
@@ -60,6 +62,7 @@ mod search;
 mod server;
 mod session;
 mod setup;
+mod similar;
 mod slots;
 mod spaces;
 mod store;
@@ -249,6 +252,7 @@ async fn serve(config: Config, demo: bool) -> std::io::Result<()> {
         store,
         throttle: throttle::Throttle::default(),
         extractor,
+        embedder: embedder::Embedder::locate()?,
         backups: admin_backup::Jobs::default(),
         wizard: if needs_wizard {
             setup::Wizard::new()
@@ -257,6 +261,7 @@ async fn serve(config: Config, demo: bool) -> std::io::Result<()> {
         },
     });
     tokio::spawn(recent::expire(state.clone()));
+    tokio::spawn(similar::keep_filled(state.clone()));
     server::serve(listener, app::router(state), policy, tls, max, async move {
         server::shutdown_signal().await;
         live.stop();

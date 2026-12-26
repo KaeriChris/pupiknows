@@ -2,13 +2,18 @@
 
 Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung auf GitHub.
 
-## Noch nicht veröffentlicht
+## 0.1.0-beta.4
+
+Neuer Name, neue Suche. Update und Umstieg auf den neuen Namen: `docs/installation.md`. Vor dem Update ein Backup erstellen und herunterladen.
 
 - **Neuer Name: Katzalog.** Die App hieß bisher Knowledgebase. Daten, Konten, Schlüssel und Backups bleiben, Einstellungen (`KB_…`) und Befehle auch. **Beim Update in `.env` die ganze Zeile `KB_IMAGE` ersetzen**, denn das Image liegt jetzt unter `ghcr.io/kaerichris/katzalog`. Unter dem alten Namen erscheinen keine Versionen mehr, auch nicht unter dem Tag `beta`. Einzelheiten: `docs/installation.md`, „Von Knowledgebase zu Katzalog“.
 - **Karten verknüpfen:** Eine Karte lässt sich mit Notizen und Dateien verknüpfen, gesucht wird direkt von der Karte aus. Notizen und Dateien zeigen unter „Verwendet in“, welche Karten sie nutzen, das Board zeigt die Zahl der Verknüpfungen. Eine Verknüpfung gibt keine Rechte: Zu sehen ist sie nur für Personen, die beide Seiten öffnen dürfen.
-
+- **Ähnliche Inhalte (experimentell):** Unter den Treffern zeigt die Suche bis zu fünf Einträge, die vom selben handeln, auch wenn keines der Suchwörter darin steht. Dazu gibt es an Dateien, Notizen und Karten „Ähnliche Einträge“. Ein kleines Sprachmodell rechnet das im Container aus, nichts verlässt den Server. Verglichen wird nur, was ohnehin gespeichert ist; bei „Ohne Auslesen“ zählen allein die Angaben. Nach dem Update liest die App vorhandene Einträge im Hintergrund ein, bei vielen dauert das Stunden. Das Image wird dadurch etwa 135 MB größer. Admins können die Funktion unter „Einstellungen“ ausschalten.
+- **Suchkatze:** Solange gesucht wird, wühlt eine Katze in den Akten. Im Kontomenü lässt sie sich abstellen, mit reduzierter Bewegung sitzt sie still.
 - **Suche ohne Spuren:** Suchwörter und Filter stehen nicht mehr in der Adresse und damit nicht mehr im Browserverlauf oder im Protokoll eines Proxys. Aus einem Eintrag geht es zurück zur Suche und weiter zu den Suchen davor, höchstens drei Schritte. Die App merkt sich das nur kurz im Arbeitsspeicher. Gespeicherte Ansichten bleiben erhalten. Lesezeichen auf eine Suche öffnen nur noch die leere Suchseite; dafür gibt es die Ansichten.
 - **„Ohne Auslesen“** heißt jetzt, was bisher „top secret“ hieß. Direkt am Haken steht, was er bewirkt. Am Verhalten ändert sich nichts.
+
+Noch nicht dabei: zeitgesteuerte Backups.
 
 ## 0.1.0-beta.3
 

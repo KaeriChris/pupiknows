@@ -47,6 +47,18 @@ pub fn strip_hidden(raw: &str) -> impl Iterator<Item = char> + '_ {
     raw.chars().filter(|c| !is_hidden(*c))
 }
 
+/// Kürzt auf höchstens `max` Zeichen, möglichst an einem Leerzeichen, und macht aus
+/// Zeilenumbrüchen Leerzeichen.
+pub fn shorten(s: &str, max: usize) -> String {
+    let line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((cut, _)) = line.char_indices().nth(max) else {
+        return line;
+    };
+    let head = line.get(..cut).unwrap_or(&line);
+    let end = head.rfind(' ').filter(|i| *i > cut / 2).unwrap_or(cut);
+    format!("{} …", head.get(..end).unwrap_or(head))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,7 +6,7 @@
 {%- endif %}
 <p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a> › <a href="/bereiche/{{ card.board.space.id }}">{{ space_name }}</a> › <a href="/board/{{ card.board.id }}#liste-{{ card.list_id }}">{{ card.board.title }}</a></p>
 <h1 class="entry-title">{{ card.entry.title }}</h1>
-<p class="lead">Karte in „{{ self.list_title() }}“ · angelegt {{ created }}{% if let Some(u) = updated %} · geändert {{ u }}{% endif %}</p>
+<p class="lead">Karte in „{{ self.list_title() }}“ · angelegt {{ created }}{% if let Some(u) = updated %} · geändert {{ u }}{% endif %}{% if layout.similar %} · <a href="/karte/{{ id }}/aehnlich">Ähnliche Einträge</a>{% endif %}</p>
 {%- if let Some(n) = notice %}
 <p class="ok" role="status">{{ n }}</p>
 {%- endif %}

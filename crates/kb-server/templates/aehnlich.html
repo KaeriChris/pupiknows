@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ from.0 }}">← {{ from.1 }}</a></p>
+<h1>{{ title }}</h1>
+{#- `similar.js` setzt diesen Block in die Suchseite ein. -#}
+<section class="card" id="aehnlich">
+  <h2>{{ title }} <span class="badge">experimentell</span></h2>
+  {%- if rows.is_empty() %}
+  <div class="empty" role="status">{{ message }}</div>
+  {%- else %}
+  <p class="hint">Vom Sinn her verwandt, die ähnlichsten zuerst. Das ist eine Schätzung und kann danebenliegen.</p>
+  <ol class="hits">
+    {%- for h in rows %}
+    <li>
+      {% include "treffer.html" %}
+      {%- if !h.tags.is_empty() %}
+      <ul class="tag-list" aria-label="Tags">
+        {%- for t in h.tags %}
+        <li class="tag">{{ t }}</li>
+        {%- endfor %}
+      </ul>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ol>
+  {%- endif %}
+</section>
+{% endblock %}

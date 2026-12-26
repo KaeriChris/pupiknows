@@ -1,0 +1,9 @@
+{#- Ein Treffer ohne Tags. Erwartet: h. -#}
+<a class="hit-title" href="{{ h.href }}">{% for p in h.shown.title %}{% if p.hit %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}</a>
+<p class="hit-meta">{{ h.kind }} · {{ h.space }}{% if let Some(d) = h.doc_type %} · {{ d }}{% endif %}{% if let Some(d) = h.date %} · vom {{ d }}{% endif %} · geändert {{ h.when }}</p>
+{%- for (label, text) in h.shown.found %}
+<p class="hit-text"><span class="hint">{{ label }}:</span> {% for p in text %}{% if p.hit %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}</p>
+{%- endfor %}
+{%- if h.shown.content_only %}
+<p class="hit-text hint">Im Inhalt gefunden.</p>
+{%- endif %}

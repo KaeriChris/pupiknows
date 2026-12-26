@@ -73,6 +73,10 @@ fn notice_text(key: &str) -> Option<&'static str> {
         }
         "gespeichert" => "Einstellungen gespeichert.",
         "speicher" => "Grenzen gespeichert. Sie gelten ab sofort.",
+        "aehnlich-an" => {
+            "„Ähnliche Inhalte“ ist an. Vorhandene Einträge werden im Hintergrund verglichen."
+        }
+        "aehnlich-aus" => "„Ähnliche Inhalte“ ist aus, die Vektoren sind gelöscht.",
         "logo" => "Logo gespeichert.",
         "logo-weg" => "Logo entfernt, das Standard-Logo ist wieder aktiv.",
         "verwalter" => "Verwaltung des Bereichs zugewiesen.",
@@ -457,6 +461,8 @@ pub struct SettingsView {
     pub quota: Quota,
     /// Vorgabe aus der Konfiguration.
     pub base_quota: Quota,
+    /// „Ähnliche Inhalte“: an, aus oder ohne Modell nicht möglich.
+    pub similar: Option<bool>,
     /// Tresor-Modus.
     pub passphrase_mode: bool,
     /// Erfolgsmeldung.
@@ -496,6 +502,10 @@ fn settings_view(state: &AppState) -> SettingsView {
         quota_entries: shown(custom.entries),
         quota: custom.over(cfg.quota),
         base_quota: cfg.quota,
+        similar: state
+            .embedder
+            .available()
+            .then(|| db.as_ref().is_some_and(Db::similar)),
         passphrase_mode: cfg.key_mode == KeyMode::Passphrase,
         notice: None,
         error: None,
@@ -622,6 +632,34 @@ pub async fn quota_save(
     }
     tracing::info!(by = %current.user.username, gb = ?custom.gb, entries = ?custom.entries, "Grenzen je Konto gespeichert");
     Redirect::to("/admin/einstellungen?ok=speicher").into_response()
+}
+
+/// Formular „Ähnliche Inhalte“.
+#[derive(Debug, Deserialize)]
+pub struct SimilarForm {
+    csrf: String,
+    an: String,
+}
+
+/// Schaltet „Ähnliche Inhalte“ für alle ein oder aus.
+pub async fn similar_save(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Form(form): Form<SimilarForm>,
+) -> Response {
+    if !current.csrf_ok(&form.csrf) {
+        return pages::csrf_failed(&state);
+    }
+    let Some(db) = state.store.db() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let on = form.an == "ja";
+    if let Err(e) = db.set_similar(on).await {
+        return internal(&e);
+    }
+    tracing::info!(by = %current.user.username, on, "„Ähnliche Inhalte“ umgeschaltet");
+    let notice = if on { "aehnlich-an" } else { "aehnlich-aus" };
+    Redirect::to(&format!("/admin/einstellungen?ok={notice}")).into_response()
 }
 
 /// Lädt ein neues Logo hoch.

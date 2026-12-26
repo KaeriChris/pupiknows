@@ -2,11 +2,13 @@
 //!
 //! Aufruf: `kb-extract <art>`; die Datei kommt über stdin, der extrahierte Text
 //! geht nach stdout. Der Prozess sperrt sich vor dem Lesen der Eingabe selbst ein
-//! (siehe [`sandbox`]) und läuft pro Datei genau einmal.
+//! (siehe [`sandbox`]) und läuft pro Datei genau einmal. Nur `embed` bleibt für
+//! mehrere Texte bestehen (siehe [`embed`]).
 //!
 //! Exit-Codes: 0 = ok, 2 = Aufruf falsch, 3 = Sandbox fehlgeschlagen,
 //! 4 = Eingabe zu groß, 5 = Format nicht lesbar.
 
+mod embed;
 #[cfg(test)]
 mod fuzz;
 mod html;
@@ -19,11 +21,16 @@ mod text;
 
 use std::{
     io::{Read, Write},
+    path::Path,
     process::ExitCode,
 };
 
 /// Höchstgröße der Eingabe (der Hauptprozess begrenzt zusätzlich).
 const MAX_INPUT: u64 = 100 * 1024 * 1024;
+
+/// CPU-Zeit für alle Texte eines `embed`-Prozesses zusammen. Danach startet der
+/// Server einen neuen.
+const EMBED_CPU_SECONDS: u64 = 1800;
 
 /// Was der Prozess tun soll.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +61,9 @@ enum Mode {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
+    if let (Some("embed"), [dir]) = (args.first().map(String::as_str), rest) {
+        return embed(Path::new(dir));
+    }
     let mode = match args.first().map(String::as_str) {
         Some("text") => Mode::Text,
         Some("json") => Mode::Json,
@@ -78,23 +88,12 @@ fn main() -> ExitCode {
         _ => {
             return report_error(
                 2,
-                "Aufruf: kb-extract <text|json|pdf|msg|msg-parts|avatar|logo|preview|regex|selftest-open>",
+                "Aufruf: kb-extract <text|json|pdf|msg|msg-parts|avatar|logo|preview|regex|embed|selftest-open>",
             );
         }
     };
 
-    // Panics in Parsern (kaputte Dateien) sauber als „nicht lesbar“ melden. Der
-    // Standard-Hook bräuchte Systemaufrufe (z. B. gettid), die Seccomp verbietet.
-    // Nur der Ort, nie die Meldung: sie kann Inhalte der Datei enthalten.
-    std::panic::set_hook(Box::new(|info| {
-        let place = info
-            .location()
-            .map(|l| format!(" ({}:{})", l.file(), l.line()))
-            .unwrap_or_default();
-        let _ = writeln!(std::io::stderr(), "error: Parser-Fehler{place}");
-        std::process::exit(5);
-    }));
-
+    report_panics();
     match sandbox::apply(sandbox::Limits::default()) {
         Ok(report) => {
             let _ = writeln!(std::io::stderr(), "{report}");
@@ -127,6 +126,26 @@ fn main() -> ExitCode {
     }
 }
 
+/// Lädt das Sprachmodell, sperrt den Prozess ein und beantwortet dann Anfragen.
+fn embed(dir: &Path) -> ExitCode {
+    report_panics();
+    let embedder = match embed::Embedder::load(dir) {
+        Ok(e) => e,
+        Err(e) => return report_error(5, &e),
+    };
+    let limits = sandbox::Limits {
+        cpu_seconds: EMBED_CPU_SECONDS,
+        ..sandbox::Limits::default()
+    };
+    if let Err(e) = sandbox::apply(limits) {
+        return report_error(3, &e.to_string());
+    }
+    match embedder.serve(std::io::stdin().lock(), std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => report_error(5, &e),
+    }
+}
+
 /// Liest stdin, wendet `f` an und schreibt das Ergebnis nach stdout.
 fn run(f: impl FnOnce(&[u8]) -> Result<Vec<u8>, String>) -> ExitCode {
     let mut input = Vec::new();
@@ -155,6 +174,20 @@ fn run(f: impl FnOnce(&[u8]) -> Result<Vec<u8>, String>) -> ExitCode {
 
 /// Exit-Code: Ausschnitt passt nicht zum Bild.
 const EXIT_BAD_CROP: u8 = 6;
+
+/// Meldet Panics in Parsern (kaputte Dateien) sauber als „nicht lesbar“. Der
+/// Standard-Hook bräuchte Systemaufrufe (z. B. gettid), die Seccomp verbietet.
+/// Nur der Ort, nie die Meldung: sie kann Inhalte der Datei enthalten.
+fn report_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let place = info
+            .location()
+            .map(|l| format!(" ({}:{})", l.file(), l.line()))
+            .unwrap_or_default();
+        let _ = writeln!(std::io::stderr(), "error: Parser-Fehler{place}");
+        std::process::exit(5);
+    }));
+}
 
 fn report_error(code: u8, msg: &str) -> ExitCode {
     let _ = writeln!(std::io::stderr(), "error: {msg}");

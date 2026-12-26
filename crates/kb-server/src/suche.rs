@@ -25,7 +25,7 @@ use crate::{
     pages::{self, Layout, Section},
     recent,
     rules::FileType,
-    search::{self, Choices, Filter, Form as Art, Found, Shown},
+    search::{self, Choices, Filter, Form as Art, Found, Hit, Shown},
     session::Current,
     slots::{Slot, Slots},
     spaces, tags, text, token, views,
@@ -46,15 +46,41 @@ struct TagRow {
 
 /// Treffer für die Vorlage.
 #[derive(Debug)]
-struct Row {
-    href: String,
-    kind: &'static str,
-    space: String,
-    doc_type: Option<String>,
-    date: Option<String>,
-    when: String,
-    tags: Vec<String>,
-    shown: Shown,
+pub(crate) struct Row {
+    pub(crate) href: String,
+    pub(crate) kind: &'static str,
+    pub(crate) space: String,
+    pub(crate) doc_type: Option<String>,
+    pub(crate) date: Option<String>,
+    pub(crate) when: String,
+    pub(crate) tags: Vec<String>,
+    pub(crate) shown: Shown,
+}
+
+impl Row {
+    /// `search`: Kennung der Suche, zu der „Zurück“ führt, oder leer.
+    pub(crate) fn new(h: Hit, shown: Shown, search: &str) -> Self {
+        let (page, kind) = match h.kind {
+            Kind::Note => ("notiz", "Notiz"),
+            Kind::Card => ("karte", "Karte"),
+            Kind::File => ("eintrag", "Datei"),
+            Kind::Mail => ("eintrag", "Mail"),
+        };
+        Self {
+            href: if search.is_empty() {
+                format!("/{page}/{}", h.id)
+            } else {
+                format!("/{page}/{}?suche={search}", h.id)
+            },
+            kind,
+            space: space_label(h.private, &h.space_name),
+            doc_type: h.doc_type,
+            date: h.doc_date.as_deref().map(german_date),
+            when: token::format_utc(h.updated_at),
+            tags: h.tags,
+            shown,
+        }
+    }
 }
 
 /// Ergebnis einer Suche.
@@ -96,6 +122,8 @@ struct SearchPage {
     active: Vec<(String, Search)>,
     error: Option<&'static str>,
     results: Option<Results>,
+    /// Block „Ähnliche Inhalte“ anbieten?
+    similar: bool,
     /// Kennung der gezeigten Suche, sonst leer.
     id: String,
     /// Adresse der Suche davor.
@@ -161,9 +189,9 @@ impl From<&Search> for SearchQuery {
 
 /// Geprüfte Suche: Suchbegriffe wie eingegeben, dazu die Filter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Search {
-    q: String,
-    filter: Filter,
+pub(crate) struct Search {
+    pub(crate) q: String,
+    pub(crate) filter: Filter,
 }
 
 fn art_value(a: Art) -> &'static str {
@@ -194,7 +222,7 @@ fn arts() -> impl Iterator<Item = Art> {
 impl Search {
     /// Liest die Eingaben. Unbekannte Werte zählen als nicht gesetzt; ein
     /// falsches Datum ergibt eine Meldung.
-    fn parse(input: &SearchQuery) -> (Self, Vec<String>, Option<&'static str>) {
+    pub(crate) fn parse(input: &SearchQuery) -> (Self, Vec<String>, Option<&'static str>) {
         let id = |s: &Option<String>| s.as_deref()?.parse::<i64>().ok();
         let mut error = None;
         let mut date = |s: &Option<String>| {
@@ -220,6 +248,7 @@ impl Search {
             from,
             to,
             linkable_to: None,
+            among: None,
         };
         if tag.is_some() && filter.tag.is_none() {
             error = Some("Bitte nur einen Tag eingeben, höchstens 50 Zeichen und ohne Komma.");
@@ -358,24 +387,9 @@ fn results(found: Found, words: &[String], id: &str, page: usize) -> Results {
         rows: found
             .hits
             .into_iter()
-            .map(|h| Row {
-                shown: search::show(&h, words),
-                href: match h.kind {
-                    Kind::Note => format!("/notiz/{}?suche={id}", h.id),
-                    Kind::Card => format!("/karte/{}?suche={id}", h.id),
-                    _ => format!("/eintrag/{}?suche={id}", h.id),
-                },
-                kind: match h.kind {
-                    Kind::Note => "Notiz",
-                    Kind::File => "Datei",
-                    Kind::Card => "Karte",
-                    Kind::Mail => "Mail",
-                },
-                space: space_label(h.private, &h.space_name),
-                doc_type: h.doc_type,
-                date: h.doc_date.as_deref().map(german_date),
-                when: token::format_utc(h.updated_at),
-                tags: h.tags,
+            .map(|h| {
+                let shown = search::show(&h, words);
+                Row::new(h, shown, id)
             })
             .collect(),
     }
@@ -512,6 +526,8 @@ async fn show(state: &AppState, current: &Current, open: Option<Open>) -> Respon
     let Some(slot) = slot(uid).await else {
         return busy(state, current);
     };
+    // Nur Filter ohne Suchwort: Da gibt es nichts, dem etwas ähneln könnte.
+    let similar = wanted && page == 0 && !words.is_empty() && state.similar();
     let filter = search.filter.clone();
     let for_links = id.clone();
     let res: Result<_, DbError> = async {
@@ -561,6 +577,7 @@ async fn show(state: &AppState, current: &Current, open: Option<Open>) -> Respon
             search,
             error,
             results,
+            similar,
             id,
             before,
             tags: all

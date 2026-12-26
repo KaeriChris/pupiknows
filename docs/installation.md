@@ -15,7 +15,7 @@ Schritt für Schritt vom leeren Server bis zum geprobten Backup. Was die App im 
 1. Ordner anlegen und die Compose-Vorlage der gewünschten Version holen. Die Versionen stehen unter [Releases](https://github.com/KaeriChris/katzalog/releases):
 
    ```sh
-   VERSION=0.1.0-beta.3
+   VERSION=0.1.0-beta.4
    sudo install -d -o "$USER" /opt/knowledgebase
    cd /opt/knowledgebase
    curl -fLO "https://raw.githubusercontent.com/KaeriChris/katzalog/v$VERSION/compose.yaml"
@@ -32,7 +32,7 @@ Schritt für Schritt vom leeren Server bis zum geprobten Backup. Was die App im 
 
    **Ohne diesen Schlüssel sind Daten und Backups verloren.** Er steckt in keinem Backup, also getrennt davon aufbewahren. Wer lieber nach jedem Neustart eine Passphrase eingibt, nimmt den [Tresor-Modus](betrieb.md#tresor-modus-passphrase); das geht nur vor der Einrichtung.
 
-3. Datei `.env` anlegen. Die Zeile mit `KB_IMAGE` steht fertig im Release; bis `0.1.0-beta.3` heißt das Image darin noch `ghcr.io/kaerichris/pupiknows`. Wer die Herkunft des Images prüfen will: [Signatur](betrieb.md#versionen-und-releases). Mit der Prüfsumme (`@sha256:…`) startet nur genau dieses Image:
+3. Datei `.env` anlegen. Die Zeile mit `KB_IMAGE` steht fertig im Release. Wer die Herkunft des Images prüfen will: [Signatur](betrieb.md#versionen-und-releases). Mit der Prüfsumme (`@sha256:…`) startet nur genau dieses Image:
 
    ```sh
    KB_BIND_ADDRESS=192.168.1.10
@@ -61,10 +61,12 @@ Statt Schritt 1 das ganze Repository holen (Git ab 2.30), `KB_IMAGE` weglassen, 
 
 ```sh
 sudo install -d -o "$USER" /opt/knowledgebase
-git clone --branch v0.1.0-beta.3 https://github.com/KaeriChris/katzalog.git /opt/knowledgebase
+git clone --branch v0.1.0-beta.4 https://github.com/KaeriChris/katzalog.git /opt/knowledgebase
 cd /opt/knowledgebase
 docker compose up -d --build   # der erste Bau dauert einige Minuten
 ```
+
+Der Bau lädt das Sprachmodell (etwa 135 MB) von `huggingface.co` und prüft es gegen eine feste Prüfsumme. Im Betrieb lädt die App nichts nach.
 
 ## Hinter einem Reverse Proxy
 

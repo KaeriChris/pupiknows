@@ -49,6 +49,16 @@ const ASSETS: &[Asset] = &[
         body: include_bytes!("../assets/live.js"),
     },
     Asset {
+        name: "similar.js",
+        mime: "text/javascript; charset=utf-8",
+        body: include_bytes!("../assets/similar.js"),
+    },
+    Asset {
+        name: "katze.svg",
+        mime: "image/svg+xml",
+        body: include_bytes!("../assets/katze.svg"),
+    },
+    Asset {
         name: "sortable.min.js",
         mime: "text/javascript; charset=utf-8",
         body: include_bytes!("../assets/vendor/sortable-1.15.7.min.js"),

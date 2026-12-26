@@ -175,6 +175,17 @@ Die **Suche** findet Dateien, Notizen und Karten aus allen Bereichen, die man le
 - **Nichts bleibt von selbst:** Suchwörter und Filter stehen nie in der Adresse, also auch nicht im Verlauf des Browsers, in Lesezeichen oder im Protokoll der App oder eines vorgeschalteten Proxys. Die Seite der Treffer hat eine zufällige Kennung (`/suche/treffer/…`), die nur in der eigenen Sitzung gilt. Dauerhaft gespeichert wird nur, was jemand bewusst als Ansicht speichert.
 - **Zurück:** Aus einem geöffneten Eintrag führt „Zurück zur Suche“ zu den Treffern, von dort „Zurück zur vorigen Suche“ weiter. Dafür merkt sich der Server die letzten drei Suchen der Sitzung, nur im Arbeitsspeicher und ohne Treffer. Er verwirft sie beim Abmelden, nach 30 Minuten ohne Benutzung, beim Neustart und sobald man eine andere Seite öffnet als Suche, Datei, Notiz oder Karte. Endet die Sitzung auf anderem Weg (Ablauf, von einem anderen Gerät beendet, neues Passwort), sind sie spätestens nach etwa einer Minute weg. Danach zeigt eine alte Adresse „Suche verworfen“. Die Suche beim Verknüpfen einer Karte funktioniert genauso, ohne „Zurück“.
 
+### Ähnliche Inhalte und Einträge (experimentell)
+
+Unter den Treffern stehen bis zu fünf weitere Einträge, die vom Sinn her zur Suche passen, ohne ihre Wörter zu enthalten („Gemüse anbauen“ findet „Tomaten vorziehen“). An Dateien, Notizen und Karten führt „Ähnliche Einträge“ zu verwandten. Beides ist eine Schätzung: Passendes kann fehlen, Unpassendes dabei sein.
+
+- **Wie es geht:** Ein kleines Sprachmodell ([multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small), Lizenz MIT) macht aus Texten Zahlenreihen (Vektoren), die sich vergleichen lassen. Es liegt im Image und rechnet im [Hilfsprozess](#hilfsprozess-für-dateien) auf dem eigenen Server, ohne Netz. Es schreibt keine Texte.
+- **Was verglichen wird:** nur Gespeichertes. Von jedem Eintrag Titel, Dateiname, Tags, Dokumentart, Absender und Beschreibung, dazu der Text von Notizen, die Beschreibung und die Kommentare von Karten und der Text von Dateien mit Inhaltssuche. Bei „Ohne Auslesen“ zählen allein die Angaben. Aus einem Text, der nach dem Hochladen verworfen wird, bleibt auch kein Vektor. Lange Texte zerlegt die App in Abschnitte von etwa 900 Zeichen und vergleicht die ersten 100.
+- **Rechte:** wie bei der Suche, auch die Filter gelten. Ob dieselbe Datei woanders mit Inhaltssuche liegt, spielt keine Rolle.
+- **Speicher:** Die Vektoren liegen in der verschlüsselten DB, 384 Byte je Abschnitt, und damit auch im Backup. Aus ihnen lässt sich grob ablesen, wovon ein Text handelt; sie sind geschützt wie der Text selbst. Ändert oder löscht jemand den Text, verschwinden sie sofort. Suchanfragen und ihre Vektoren speichert die App nicht.
+- **Rechenzeit:** Neues liest die App im Hintergrund ein, meist innerhalb von Sekunden, mit höchstens der halben Zeit eines Prozessorkerns. Ein kurzer Eintrag braucht etwa 0,1 Sekunden, ein voller Abschnitt etwa eine. Nach dem Update sind alle vorhandenen Einträge dran, das kann Stunden dauern. Der Hilfsprozess belegt dabei rund 200 MB Arbeitsspeicher und endet, wenn ihn 5 Minuten niemand braucht.
+- **Ausschalten:** Verwaltung → Einstellungen, für alle Konten. Dabei werden alle Vektoren gelöscht; nach dem Einschalten berechnet die App sie neu.
+
 ### Filter und Ansichten
 
 - **Filter** (unter „Filter“ aufklappen): Art (Notiz, Karte, Datei oder ein Dateityp wie PDF, Bild, Outlook-Nachricht), Dokumentart, Bereich, „Angelegt von“, Tag und Datum von/bis (einschließlich; Datum des Dokuments, sonst der Tag der Ablage in UTC). Alle gesetzten Filter müssen zutreffen, sie gehen auch ohne Suchwort. Jeder gesetzte Filter steht über den Treffern und lässt sich dort mit × aufheben.
@@ -209,6 +220,7 @@ Boards stehen im **Arbeitsbereich** über den Notizen und auf der Seite ihres Be
 
 - **Kontomenü** (oben rechts, unter dem eigenen Namen): Konto, Verwaltung (nur Admins), Darstellung, Abmelden.
 - **Darstellung:** „automatisch“ folgt dem System, sonst fest hell oder dunkel. Die Wahl merkt sich nur dieser Browser. Gedruckt wird immer hell.
+- **Suchkatze:** wühlt in den Akten, solange eine Suche läuft. „Suchkatze: an/aus“ im Kontomenü merkt sich nur dieser Browser. Wer im System weniger Bewegung eingestellt hat, sieht sie still sitzen.
 - **Browser:** gebraucht wird eine Version ab Mitte 2024 (Chrome/Edge 123, Firefox 121, Safari 17.5); ältere zeigen die Farben nicht richtig.
 - **Für Änderungen am Aussehen:** Farben, Abstände und Schriftgrößen stehen als Werte am Anfang von `crates/kb-server/assets/app.css`, jede Farbe einmal mit hellem und dunklem Wert. Text hat mindestens 4,5:1 Kontrast, der Rand von Feldern und Knöpfen mindestens 3:1.
 
@@ -373,7 +385,7 @@ Unter **Verwaltung → Backup** (nur Admins):
 - Es läuft immer nur ein Auftrag. Nach einem neuen, heilen Backup bleiben insgesamt **5**: Zuerst löscht die App unbrauchbare, dann die mit Lücken, dann die ältesten. Hat das neue selbst Lücken (siehe „Prüfen“), löscht sie nichts, denn ältere enthalten vielleicht noch heile Fassungen. Zeitgesteuert gibt es sie noch nicht.
 - **Platz:** Jedes Backup ist etwa so groß wie Datenbank und Dateien zusammen. Reicht der Platz nicht (256 MB müssen für den Betrieb frei bleiben), beginnt es nicht.
 
-**Was drin ist:** Datenbank (Konten, Bereiche, Einträge, Notizen, Boards, Suchindex, Einstellungen, Logo), alle Dateien und im Tresor-Modus die Tresor-Datei (Salz). **Nicht drin:** der Hauptschlüssel, `secrets/`, `.env`, das TLS-Zertifikat und die zusätzlichen Netze und Hostnamen aus `/data/settings/access`. Diese gesondert sichern oder nach dem Einspielen neu eintragen.
+**Was drin ist:** Datenbank (Konten, Bereiche, Einträge, Notizen, Boards, Suchindex, Vektoren, Einstellungen, Logo), alle Dateien und im Tresor-Modus die Tresor-Datei (Salz). **Nicht drin:** der Hauptschlüssel, `secrets/`, `.env`, das TLS-Zertifikat und die zusätzlichen Netze und Hostnamen aus `/data/settings/access`. Diese gesondert sichern oder nach dem Einspielen neu eintragen.
 
 **Schutz:** Alles darin ist verschlüsselt wie auf dem Server. Wer die Datei hat, sieht ohne Schlüssel nur Zeitpunkt, Anzahl und Größe der Dateien. Jede Änderung an der Datei fällt auf. Im Tresor-Modus schützt allein die Passphrase: Wer das Backup hat, kann Passphrasen in Ruhe durchprobieren, also eine lange wählen. Endgültig Gelöschtes bleibt in älteren Backups enthalten.
 
@@ -390,8 +402,10 @@ Hochgeladene Dateien liest nie der Server selbst, sondern pro Datei ein kurzlebi
 - **Landlock:** kein Dateisystem- und kein Netzzugriff, keine Signale nach außen.
 - **Seccomp:** nur eine Handvoll Systemaufrufe (stdin lesen, stdout/stderr schreiben, Speicher ohne Ausführrechte, beenden). Alles andere beendet den Prozess sofort.
 
+Für „Ähnliche Inhalte“ läuft derselbe Hilfsprozess mit dem Sprachmodell. Er liest zuerst das Modell aus dem Image und sperrt sich dann genauso ein, bevor er den ersten Text bekommt. Er bleibt für mehrere Texte bestehen, hat deshalb 30 Minuten CPU-Zeit und startet danach neu; für jeden Text gilt ein Limit von 20 s.
+
 Beim Start prüft der Server, dass die Sandbox wirklich greift (der Hilfsprozess versucht absichtlich eine Datei zu öffnen und muss dabei beendet werden). Schlägt das fehl, startet der Server nicht. Im Log: `Hilfsprozess-Sandbox geprüft … landlock=full seccomp=on`. Mit Docker 29 und dem Standard-Seccomp-Profil getestet.
 
 ## Container-Härtung
 
-Siehe `compose.yaml`: ohne root, schreibgeschütztes Dateisystem (nur `/data` und ein kleines `/tmp` mit `noexec`), alle Capabilities entfernt, `no-new-privileges`, Limits für Speicher, CPU, Prozesse und Dateien, Log-Rotation. Das Image enthält nur die beiden Programme auf `debian:13.8-slim` (per Digest fixiert) und keine Werkzeuge wie `curl`. Rootless-Docker ist möglich, braucht aber wegen der Quelladressen den Porttreiber `slirp4netns` oder einen Reverse Proxy (siehe oben).
+Siehe `compose.yaml`: ohne root, schreibgeschütztes Dateisystem (nur `/data` und ein kleines `/tmp` mit `noexec`), alle Capabilities entfernt, `no-new-privileges`, Limits für Speicher, CPU, Prozesse und Dateien, Log-Rotation. Das Image enthält nur die beiden Programme und das Sprachmodell auf `debian:13.8-slim` (per Digest fixiert) und keine Werkzeuge wie `curl`. Rootless-Docker ist möglich, braucht aber wegen der Quelladressen den Porttreiber `slirp4netns` oder einen Reverse Proxy (siehe oben).

@@ -7,7 +7,7 @@
 <p class="crumbs"><a href="/ablage">Ablage</a></p>
 <h1 class="entry-title">{{ e.title }}</h1>
 <p class="lead">{{ e.space_name }}
-  {%- if let Some((pid, ptitle)) = related.parent %} · Anhang von <a href="/eintrag/{{ pid }}">{{ ptitle }}</a>{% endif %}</p>
+  {%- if let Some((pid, ptitle)) = related.parent %} · Anhang von <a href="/eintrag/{{ pid }}">{{ ptitle }}</a>{% endif %}{% if layout.similar %} · <a href="/eintrag/{{ e.id }}/aehnlich">Ähnliche Einträge</a>{% endif %}</p>
 {%- if let Some(n) = notice %}
 <p class="ok" role="status">{{ n }}</p>
 {%- endif %}

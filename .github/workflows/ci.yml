@@ -143,6 +143,11 @@ jobs:
           ! grep -qi '^server:' /tmp/r.txt
           ! curl -sk --tls-max 1.2 -o /dev/null https://127.0.0.1:8080/
           ! curl -s -o /dev/null http://127.0.0.1:8080/
+          # Das Sprachmodell liegt bei und rechnet in der Sandbox: 384 Zahlen zu je 4 Byte.
+          # Anfrage: Art (1 = Suche), Länge, Text.
+          printf '\x01\x05\x00\x00\x00Katze' \
+            | docker exec -i kb /usr/local/bin/kb-extract embed /usr/local/bin/kb-model > /tmp/vektor
+          test "$(stat -c %s /tmp/vektor)" = 1536
           # Das normale Image kennt den Demo-Modus nicht.
           ! docker run --rm katzalog:ci demo 2>&1 | tee /tmp/demo.txt
           grep -q 'Unbekannter Befehl' /tmp/demo.txt

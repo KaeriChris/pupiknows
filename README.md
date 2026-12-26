@@ -2,7 +2,7 @@
 
 Selbst gehosteter Wissensspeicher in einem Container: Notizen, Boards, Ablage für Dateien und Screenshots, Suche. Komplett offline, mehrere Benutzer, Web-Oberfläche, auf Debian 13.
 
-> Status: Beta. Fertig sind Benutzer, Bereiche, Dateiablage mit Ordnern, Regeln zum Sortieren, Tags, Notizen mit Versionen, Boards, Suche und Backup. Links zwischen Notizen folgen.
+> Status: Beta. Fertig sind Benutzer, Bereiche, Dateiablage mit Ordnern, Regeln zum Sortieren, Tags, Notizen mit Versionen, Boards, Suche (auch nach ähnlichen Inhalten) und Backup. Links zwischen Notizen folgen.
 
 Das Projekt hat keine Lizenz. Es gibt keinen Support; Issues und Pull Requests von außen sind nicht vorgesehen. Das Repository nutzt Git-Objekte mit SHA-256 (Git ab 2.30).
 
@@ -21,7 +21,7 @@ Mini-Demo mit Beispieldaten: `docker compose -f compose.demo.yaml up --build`, d
 | Pfad | Inhalt |
 | --- | --- |
 | `crates/kb-server` | Hauptprozess (`knowledgebase`): Webserver, Oberfläche, Datenbank |
-| `crates/kb-extract` | isolierter Hilfsprozess (`kb-extract`): liest hochgeladene Dateien, läuft mit Landlock, Seccomp und Limits |
+| `crates/kb-extract` | isolierter Hilfsprozess (`kb-extract`): liest hochgeladene Dateien und rechnet mit dem Sprachmodell, läuft mit Landlock, Seccomp und Limits |
 | `docs/` | [Installation, Update, Backup](docs/installation.md), [Betrieb](docs/betrieb.md), [Kryptografie](docs/kryptografie.md) |
 | `CHANGELOG.md` | Änderungen je Version, Text der Releases |
 

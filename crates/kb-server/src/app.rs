@@ -17,10 +17,11 @@ use axum::{
 use tower_http::timeout::TimeoutLayer;
 
 use crate::{
-    ablage, ablage_admin, access, account, admin, admin_backup, assets, auth, bereiche,
+    ablage, ablage_admin, access, account, admin, admin_backup, aehnlich, assets, auth, bereiche,
     bestaetigen, boardseite,
     config::{Config, TlsMode},
     eintrag,
+    embedder::Embedder,
     extract::Extractor,
     headers::{HeaderPolicy, security_headers},
     karte,
@@ -54,6 +55,8 @@ pub struct AppState {
     pub wizard: setup::Wizard,
     /// Isolierter Hilfsprozess für Dateien und Bilder.
     pub extractor: Extractor,
+    /// Sprachmodell für „Ähnliche Inhalte“.
+    pub embedder: Embedder,
     /// Laufendes Backup und letztes Ergebnis.
     pub backups: admin_backup::Jobs,
     /// Offene Seiten, die Änderungen sofort zeigen.
@@ -79,6 +82,12 @@ impl AppState {
             .extras
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = e;
+    }
+
+    /// Gibt es „Ähnliche Inhalte“? Das Modell muss beiliegen und der Schalter in
+    /// der Verwaltung an sein.
+    pub fn similar(&self) -> bool {
+        self.embedder.available() && self.store.db().is_some_and(|db| db.similar())
     }
 
     /// Untertitel: `KB_SUBTITLE` hat Vorrang vor dem Wert aus der Einrichtung.
@@ -132,6 +141,7 @@ fn admin_routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
             get(admin::settings_page).post(admin::settings_save),
         )
         .route("/admin/speicher", post(admin::quota_save))
+        .route("/admin/aehnlich", post(admin::similar_save))
         .route(
             "/admin/logo",
             post(admin::logo_upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
@@ -207,6 +217,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/ordner/{id}/loeschen", post(ordner::delete))
         .route("/suche", get(suche::page).post(suche::search))
         .route("/suche/treffer/{id}", get(suche::hits))
+        .route("/suche/treffer/{id}/aehnlich", get(aehnlich::for_search))
+        .route("/eintrag/{id}/aehnlich", get(aehnlich::for_entry))
+        .route("/notiz/{id}/aehnlich", get(aehnlich::for_entry))
+        .route("/karte/{id}/aehnlich", get(aehnlich::for_entry))
         .route("/suche/ansichten", post(suche::save_view))
         .route("/suche/ansichten/{id}", post(suche::open_view))
         .route("/suche/ansichten/{id}/loeschen", post(suche::delete_view))

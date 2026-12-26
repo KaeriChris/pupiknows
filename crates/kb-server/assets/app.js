@@ -28,6 +28,21 @@
 
   apply(read());
 
+  // Katze beim Suchen, je Browser abschaltbar.
+  var CAT_KEY = "kb-cat";
+
+  function catOff() {
+    try { return window.localStorage.getItem(CAT_KEY) === "off"; } catch (e) { return false; }
+  }
+
+  function applyCat(off) {
+    document.documentElement.toggleAttribute("data-cat-off", off);
+    var btn = document.getElementById("cat-toggle");
+    if (btn) btn.textContent = off ? "Suchkatze: aus" : "Suchkatze: an";
+  }
+
+  applyCat(catOff());
+
   // Stärke-Anzeige: nur ein Hinweis, die Prüfung macht der Server.
   function strength(input) {
     var box = document.getElementById(input.getAttribute("data-strength"));
@@ -355,6 +370,16 @@
     for (var c = 0; c < croppers.length; c++) cropper(croppers[c].closest("form"));
     var inputs = document.querySelectorAll("input[data-strength]");
     for (var i = 0; i < inputs.length; i++) strength(inputs[i]);
+    var cat = document.getElementById("cat-toggle");
+    if (cat) {
+      applyCat(catOff());
+      cat.addEventListener("click", function () {
+        var off = !document.documentElement.hasAttribute("data-cat-off");
+        try { window.localStorage.setItem(CAT_KEY, off ? "off" : "on"); } catch (e) { /* privat-Modus */ }
+        applyCat(off);
+      });
+    }
+
     var btn = document.getElementById("theme-toggle");
     if (!btn) return;
     apply(read());

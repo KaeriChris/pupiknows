@@ -10,7 +10,8 @@
 //! Der Index entsteht nur durch Trigger (Migration 0017) mit [`fold`].
 
 use rusqlite::{
-    Connection, OptionalExtension, functions::FunctionFlags, params, params_from_iter, types::Value,
+    Connection, OptionalExtension, Row, functions::FunctionFlags, params, params_from_iter,
+    types::Value,
 };
 
 use crate::{
@@ -185,6 +186,8 @@ pub struct Filter {
     pub to: Option<String>,
     /// Nur Notizen und Dateien, die noch nicht an dieser Karte hängen.
     pub linkable_to: Option<i64>,
+    /// Nur diese Einträge.
+    pub among: Option<Vec<i64>>,
 }
 
 impl Filter {
@@ -194,7 +197,7 @@ impl Filter {
     }
 
     /// Bedingungen für SQL; Werte kommen nur über `bind` hinein.
-    fn conditions(&self, bind: &mut impl FnMut(Value) -> String) -> Vec<String> {
+    pub(crate) fn conditions(&self, bind: &mut impl FnMut(Value) -> String) -> Vec<String> {
         // Dasselbe Datum wie im Index (Migration 0017).
         const DATE: &str = "coalesce(e.doc_date, date(e.created_at, 'unixepoch'))";
         let mut out = Vec::new();
@@ -231,6 +234,10 @@ impl Filter {
                 "e.kind IN ('note', 'file') AND NOT EXISTS (SELECT 1 FROM card_links x \
                  WHERE x.card_id = {p} AND x.entry_id = e.id)"
             ));
+        }
+        if let Some(ids) = &self.among {
+            let ids: Vec<_> = ids.iter().map(|i| bind(Value::Integer(*i))).collect();
+            out.push(format!("e.id IN ({})", ids.join(", ")));
         }
         for (op, date) in [(">=", &self.from), ("<=", &self.to)] {
             if let Some(d) = date {
@@ -359,11 +366,9 @@ pub fn run(
         format!("WITH RECURSIVE {} ", with.join(", "))
     };
     let mut stmt = c.prepare(&format!(
-        "{with}SELECT e.id, e.kind, e.title, e.file_name, e.sender, e.note, d.name, e.doc_date, \
-                s.name, s.kind = 'private', e.updated_at, coalesce({in_content}, 0), \
+        "{with}SELECT {HIT_COLS}, coalesce({in_content}, 0), \
                 (SELECT {score} FROM search_entries m WHERE m.rowid = e.id) AS score \
-         FROM entries e JOIN spaces s ON s.id = e.space_id \
-         LEFT JOIN doc_types d ON d.id = e.doc_type_id \
+         FROM {HIT_FROM} \
          WHERE e.space_id IN ({readable}) AND {conds} \
          ORDER BY score DESC, e.updated_at DESC, e.id DESC LIMIT ?2 OFFSET ?3",
         in_content = in_content.join(" OR "),
@@ -371,33 +376,10 @@ pub fn run(
         readable = spaces::READABLE_IDS_SQL,
         conds = conds.join(" AND "),
     ))?;
-    let rows = stmt.query_map(params_from_iter(args), |r| {
-        let kind: String = r.get(1)?;
-        Ok((
-            Kind::parse(&kind),
-            Hit {
-                id: r.get(0)?,
-                kind: Kind::File,
-                title: r.get(2)?,
-                file_name: r.get(3)?,
-                sender: r.get(4)?,
-                note: r.get(5)?,
-                doc_type: r.get(6)?,
-                doc_date: r.get(7)?,
-                space_name: r.get(8)?,
-                private: r.get(9)?,
-                updated_at: r.get(10)?,
-                in_content: r.get(11)?,
-                tags: Vec::new(),
-                body: None,
-            },
-        ))
-    })?;
+    let rows = stmt.query_map(params_from_iter(args), |r| read_hit(r, r.get(HIT_AFTER)?))?;
     let mut hits = Vec::new();
     for row in rows {
-        if let (Some(kind), h) = row? {
-            hits.push(Hit { kind, ..h });
-        }
+        hits.extend(row?);
     }
     let more = hits.len() > PAGE;
     hits.truncate(PAGE);
@@ -409,6 +391,56 @@ pub fn run(
         }
     }
     Ok(Found { hits, more })
+}
+
+const HIT_COLS: &str = "e.id, e.kind, e.title, e.file_name, e.sender, e.note, d.name, \
+     e.doc_date, s.name, s.kind = 'private', e.updated_at";
+/// Spalten nach `HIT_COLS` beginnen bei diesem Index.
+const HIT_AFTER: usize = 11;
+const HIT_FROM: &str = "entries e JOIN spaces s ON s.id = e.space_id \
+     LEFT JOIN doc_types d ON d.id = e.doc_type_id";
+
+/// Liest `HIT_COLS`, noch ohne Tags und Inhalt.
+fn read_hit(r: &Row<'_>, in_content: bool) -> rusqlite::Result<Option<Hit>> {
+    let Some(kind) = Kind::parse(&r.get::<_, String>(1)?) else {
+        return Ok(None);
+    };
+    Ok(Some(Hit {
+        id: r.get(0)?,
+        kind,
+        title: r.get(2)?,
+        file_name: r.get(3)?,
+        sender: r.get(4)?,
+        note: r.get(5)?,
+        doc_type: r.get(6)?,
+        doc_date: r.get(7)?,
+        space_name: r.get(8)?,
+        private: r.get(9)?,
+        updated_at: r.get(10)?,
+        in_content,
+        tags: Vec::new(),
+        body: None,
+    }))
+}
+
+/// Ein einzelner Eintrag als Treffer, wenn `user` ihn lesen darf.
+pub fn hit(c: &Connection, user: i64, id: i64) -> Result<Option<Hit>, DbError> {
+    let found = c
+        .query_row(
+            &format!(
+                "SELECT {HIT_COLS} FROM {HIT_FROM} WHERE e.id = ?2 AND e.space_id IN ({})",
+                spaces::READABLE_IDS_SQL
+            ),
+            [user, id],
+            |r| read_hit(r, false),
+        )
+        .optional()?
+        .flatten();
+    let Some(mut hit) = found else {
+        return Ok(None);
+    };
+    hit.tags = tags::of_entry(c, id)?;
+    Ok(Some(hit))
 }
 
 /// Lädt den Inhalt eines Treffers, solange `budget` reicht. Nur für Einträge,

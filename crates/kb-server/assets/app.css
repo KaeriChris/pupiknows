@@ -293,6 +293,16 @@ fieldset.stack > legend .hint { font-size: var(--t-small); }
   .facts dd { margin-bottom: .6rem; }
 }
 
+/* Katze, die in Dokumenten wühlt: 6 Bilder zu 48 × 30 Punkten nebeneinander. */
+.searching { display: flex; align-items: center; gap: var(--s4); color: var(--fg-muted); }
+.cat {
+  flex: none; width: 96px; height: 60px; image-rendering: pixelated;
+  background: url("katze.svg") 0 0 / 576px 60px no-repeat;
+  animation: cat 1s steps(6) infinite;
+}
+@keyframes cat { to { background-position-x: -576px; } }
+:root[data-cat-off] .cat { display: none; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

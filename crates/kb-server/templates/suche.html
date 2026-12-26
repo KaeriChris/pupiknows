@@ -70,14 +70,7 @@
   <ol class="hits" start="{{ r.first }}">
     {%- for h in r.rows %}
     <li>
-      <a class="hit-title" href="{{ h.href }}">{% for p in h.shown.title %}{% if p.hit %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}</a>
-      <p class="hit-meta">{{ h.kind }} · {{ h.space }}{% if let Some(d) = h.doc_type %} · {{ d }}{% endif %}{% if let Some(d) = h.date %} · vom {{ d }}{% endif %} · geändert {{ h.when }}</p>
-      {%- for (label, text) in h.shown.found %}
-      <p class="hit-text"><span class="hint">{{ label }}:</span> {% for p in text %}{% if p.hit %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}</p>
-      {%- endfor %}
-      {%- if h.shown.content_only %}
-      <p class="hit-text hint">Im Inhalt gefunden.</p>
-      {%- endif %}
+      {% include "treffer.html" %}
       {%- if !h.tags.is_empty() %}
       <ul class="tag-list" aria-label="Tags">
         {%- for t in h.tags %}
@@ -116,6 +109,12 @@
   <p class="hint">Eine Ansicht mit demselben Namen wird ersetzt. Nur du siehst deine Ansichten.</p>
   <p><a href="/suche">Neue Suche, Ansichten und alle Tags</a></p>
 </section>
+{%- if similar %}
+<section class="card" id="aehnlich" data-similar="/suche/treffer/{{ id }}/aehnlich">
+  <h2>Ähnliche Inhalte <span class="badge">experimentell</span></h2>
+  <p><a href="/suche/treffer/{{ id }}/aehnlich">Verwandtes suchen, auch ohne deine Suchwörter</a></p>
+</section>
+{%- endif %}
 {%- else %}
 {%- if !views.is_empty() %}
 <section class="card">
@@ -149,4 +148,5 @@
   {%- endif %}
 </section>
 {%- endif %}
+<script src="{{ layout.static_base }}/similar.js" defer></script>
 {% endblock %}

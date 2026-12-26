@@ -62,6 +62,8 @@ pub struct Layout {
     pub(crate) logo: Option<i64>,
     /// Adresse der letzten Suche, solange es sie noch gibt.
     pub(crate) back: Option<String>,
+    /// Gibt es „Ähnliche Einträge“?
+    pub(crate) similar: bool,
 }
 
 /// Bereiche der Oberfläche.
@@ -100,6 +102,7 @@ impl Layout {
             is_admin: current.user.is_admin,
         });
         l.back = state.recent.back(current.token_hash);
+        l.similar = state.similar();
         l
     }
 
@@ -114,6 +117,7 @@ impl Layout {
             user: None,
             logo: state.store.logo_version(),
             back: None,
+            similar: false,
         }
     }
 

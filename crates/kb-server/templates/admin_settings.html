@@ -74,6 +74,22 @@
 </section>
 
 <section class="card">
+  <h2>Ähnliche Inhalte <span class="badge">experimentell</span></h2>
+  <p>Findet zu einer Suche auch Einträge, die davon handeln, ohne die Wörter zu enthalten, und zeigt an Einträgen ähnliche. Ein kleines Sprachmodell rechnet dafür im Container, nichts verlässt den Server.</p>
+  {%- match v.similar %}
+  {%- when Some with (on) %}
+  <form method="post" action="/admin/aehnlich">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="an" value="{% if *on %}nein{% else %}ja{% endif %}">
+    <p>Zurzeit <strong>{% if *on %}an{% else %}aus{% endif %}</strong>, für alle Konten. <button type="submit" class="btn-quiet">{% if *on %}Ausschalten{% else %}Einschalten{% endif %}</button></p>
+  </form>
+  <p class="hint">Verglichen wird nur, was gespeichert ist, bei „Ohne Auslesen“ nur die Angaben. Braucht bis zu 200 MB Arbeitsspeicher, solange gerechnet wird. Ausschalten löscht alles dafür Berechnete.</p>
+  {%- when None %}
+  <p class="hint">Nicht verfügbar: Das Sprachmodell liegt dieser Installation nicht bei.</p>
+  {%- endmatch %}
+</section>
+
+<section class="card">
   <h2>Schlüssel</h2>
   <p class="hint">{% if v.passphrase_mode %}Tresor-Modus: Nach jedem Neustart unter /entsperren die Passphrase eingeben.{% else %}Schlüsseldatei-Modus: Der Schlüssel liegt als Docker-Secret vor. Getrennt von den Daten sichern.{% endif %}</p>
 </section>

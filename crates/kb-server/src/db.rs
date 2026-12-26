@@ -4,7 +4,10 @@ use std::{
     fmt, fs,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -18,6 +21,7 @@ use crate::{
     keys::{MasterKey, Purpose},
     parts::Waiting,
     quota::{Custom, Quota},
+    similar,
 };
 
 /// Migrationen in fester Reihenfolge. Version = Position + 1.
@@ -96,6 +100,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "card_links",
         include_str!("../migrations/0028_card_links.sql"),
     ),
+    ("similar", include_str!("../migrations/0029_similar.sql")),
 ];
 
 /// Anzahl aufbewahrter Backups vor Migrationen.
@@ -165,6 +170,8 @@ pub struct Db {
     base_quota: Quota,
     custom_quota: Arc<RwLock<Custom>>,
     waiting_parts: Arc<Waiting>,
+    /// „Ähnliche Inhalte“ eingeschaltet?
+    similar: Arc<AtomicBool>,
     /// Zählt Aufrufe, die etwas geändert haben.
     changes: watch::Sender<u64>,
 }
@@ -186,6 +193,7 @@ impl Db {
         migrate(&mut conn, &key, &dir.join("backups"))?;
         let blobs = BlobStore::open(data_dir, master)?;
         let custom_quota = Custom::load(&conn)?;
+        let similar = similar::prepare(&mut conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             blobs: Arc::new(blobs),
@@ -193,6 +201,7 @@ impl Db {
             base_quota: Quota::default(),
             custom_quota: Arc::new(RwLock::new(custom_quota)),
             waiting_parts: Arc::default(),
+            similar: Arc::new(AtomicBool::new(similar)),
             changes: watch::Sender::new(0),
         })
     }
@@ -226,6 +235,23 @@ impl Db {
             *live
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = custom;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Ist „Ähnliche Inhalte“ eingeschaltet?
+    pub fn similar(&self) -> bool {
+        self.similar.load(Ordering::Relaxed)
+    }
+
+    /// Schaltet „Ähnliche Inhalte“ um; Ausschalten löscht alle Vektoren.
+    pub async fn set_similar(&self, on: bool) -> Result<(), DbError> {
+        let live = self.similar.clone();
+        // Unter der DB-Sperre: Danach speichert der Hintergrundlauf nichts mehr.
+        self.call(move |c| {
+            similar::switch(c, on)?;
+            live.store(on, Ordering::Relaxed);
             Ok(())
         })
         .await
@@ -669,10 +695,12 @@ mod tests {
         let raw = fs::read(&file).unwrap();
         assert!(!raw.starts_with(b"SQLite format 3"));
         let b = open_keyed(&file, &k).unwrap();
-        let n: i64 = b
-            .query_row("SELECT count(*) FROM meta", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(n, 1);
+        let count = |c: &Connection| -> i64 {
+            c.query_row("SELECT count(*) FROM meta", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert!(count(&b) > 0);
+        assert_eq!(count(&b), count(&c));
         let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
