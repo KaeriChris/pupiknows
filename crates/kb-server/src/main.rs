@@ -1,4 +1,4 @@
-//! Knowledgebase – Hauptprozess.
+//! Katzalog – Hauptprozess.
 
 mod ablage;
 mod ablage_admin;

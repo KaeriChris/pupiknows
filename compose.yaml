@@ -1,4 +1,4 @@
-# Knowledgebase – gehärtete Compose-Vorlage.
+# Katzalog – gehärtete Compose-Vorlage.
 #
 # Start:   docker compose up -d --build
 #          (baut das Image selbst; ohne --build mit fertigem Image, siehe KB_IMAGE)
@@ -14,7 +14,7 @@
 #
 # Werte in einer .env-Datei neben dieser Datei setzen, z. B.:
 #   KB_BIND_ADDRESS=192.168.1.10   # Pflicht: Host-Adresse im Heimnetz
-#   KB_IMAGE=ghcr.io/kaerichris/pupiknows:0.1.0-beta.3   # veröffentlichtes Image
+#   KB_IMAGE=ghcr.io/kaerichris/katzalog:<Version>   # veröffentlichtes Image
 #   KB_PORT=8080
 #   KB_SUBTITLE=Familienwissen
 #   KB_ALLOWED_NETWORKS=10.8.0.0/24   # z. B. VPN-Netz, falls nicht privat
@@ -30,12 +30,14 @@
 # werden abgewiesen (siehe docs/betrieb.md, „Netz: wer darf rein“);
 # vom Host aus die LAN-Adresse verwenden.
 
+# Projekt und Dienst behalten den früheren Namen der App: Daran hängen das
+# Volume mit den Daten und eigene Ergänzungen in compose.override.yaml.
 name: knowledgebase
 
 services:
   knowledgebase:
     build: .
-    image: ${KB_IMAGE:-knowledgebase:local}
+    image: ${KB_IMAGE:-katzalog:local}
     restart: unless-stopped
     user: "10001:10001"
     read_only: true

@@ -1,4 +1,4 @@
-# Knowledgebase – Mini-Demo. NUR ZUM AUSPROBIEREN, nie mit echten Daten:
+# Katzalog – Mini-Demo. NUR ZUM AUSPROBIEREN, nie mit echten Daten:
 # die Demo-Konten haben bekannte Passwörter.
 #
 # Start:   docker compose -f compose.demo.yaml up --build
@@ -17,7 +17,7 @@ services:
       context: .
       args:
         FEATURES: demo
-    image: knowledgebase:demo
+    image: katzalog:demo
     command: ["demo"]
     user: "10001:10001"
     read_only: true

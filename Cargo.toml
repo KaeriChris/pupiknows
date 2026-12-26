@@ -6,7 +6,7 @@ members = ["crates/kb-server", "crates/kb-extract"]
 version = "0.1.0-beta.3"
 edition = "2024"
 rust-version = "1.97"
-repository = "https://github.com/KaeriChris/pupiknows"
+repository = "https://github.com/KaeriChris/katzalog"
 publish = false
 
 [workspace.lints.rust]

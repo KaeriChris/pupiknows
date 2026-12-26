@@ -30,7 +30,7 @@
     {%- match step %}
     {%- when setup::Step::Subtitle %}
     <h1>Name</h1>
-    <p class="lead">Die App heißt <strong>Knowledgebase</strong>. Ein Untertitel macht sie zu eurer, z. B. „Familienwissen“. Er ist optional.</p>
+    <p class="lead">Die App heißt <strong>Katzalog</strong>. Ein Untertitel macht sie zu eurer, z. B. „Familienwissen“. Er ist optional.</p>
     {%- if v.subtitle_locked %}
     <p class="hint">Festgelegt über <code>KB_SUBTITLE</code>: <strong>{{ v.subtitle }}</strong></p>
     {%- else %}
@@ -41,7 +41,7 @@
 
     {%- when setup::Step::Admin %}
     <h1>Admin-Konto</h1>
-    <p class="lead">Das erste Konto verwaltet die Knowledgebase. Ein Standard-Konto gibt es nicht.</p>
+    <p class="lead">Das erste Konto verwaltet Katzalog. Ein Standard-Konto gibt es nicht.</p>
     <label>Benutzername
       <input name="username" value="{{ v.username }}" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}" required autofocus>
       <span class="hint">3 bis 32 Zeichen: a–z, 0–9, Punkt, Unterstrich, Bindestrich.</span>
@@ -101,7 +101,7 @@
     {%- when setup::Step::Summary %}
     <h1>Zusammenfassung</h1>
     <dl class="facts">
-      <dt>Name</dt><dd>Knowledgebase{% if !v.subtitle.is_empty() %} · {{ v.subtitle }}{% endif %}</dd>
+      <dt>Name</dt><dd>Katzalog{% if !v.subtitle.is_empty() %} · {{ v.subtitle }}{% endif %}</dd>
       <dt>Admin</dt><dd>{{ v.display_name }} ({{ v.username }})</dd>
       {%- for (k, val) in v.network %}
       <dt>{{ k }}</dt><dd>{{ val }}</dd>

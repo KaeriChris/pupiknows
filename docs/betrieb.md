@@ -1,4 +1,4 @@
-# Knowledgebase – Betrieb
+# Katzalog – Betrieb
 
 Was die App tut, alle Einstellungen und ihre Schutzmaßnahmen, zum Nachschlagen. Einrichten, aktualisieren, sichern und einspielen Schritt für Schritt: [`installation.md`](installation.md). Verfahren und Schlüssel im Überblick: [`kryptografie.md`](kryptografie.md).
 
@@ -8,7 +8,7 @@ Nur zum Testen, **nie mit echten Daten**: Die Demo-Konten haben bekannte Passwö
 
 Voraussetzung: Docker mit Compose-Plugin (unter Debian z. B. `docker.io` und `docker-compose`, oder Docker Engine).
 
-1. Repo holen: `git clone https://github.com/KaeriChris/pupiknows.git` und in den Ordner wechseln.
+1. Repo holen: `git clone https://github.com/KaeriChris/katzalog.git` und in den Ordner wechseln.
 2. Starten: `docker compose -f compose.demo.yaml up --build` (der erste Bau dauert einige Minuten).
 3. Im Browser **https://localhost:8443** öffnen, die Zertifikatswarnung bestätigen (selbst signiert) und anmelden als **anna** / `demo-anna-2026` (Admin) oder **ben** / `demo-ben-2026`.
 
@@ -32,7 +32,7 @@ Alle Einstellungen kommen aus Umgebungsvariablen. Ungültige Werte verhindern de
 | --- | --- | --- |
 | `KB_LISTEN` | `0.0.0.0:8080` | Adresse im Container |
 | `KB_DATA_DIR` | `/data` | Datenverzeichnis (Volume) |
-| `KB_SUBTITLE` | leer | Untertitel neben „Knowledgebase“ (max. 80 Zeichen) |
+| `KB_SUBTITLE` | leer | Untertitel neben „Katzalog“ (max. 80 Zeichen) |
 | `KB_ALLOWED_NETWORKS` | leer | **zusätzliche** erlaubte Netze, kommagetrennt (CIDR oder Einzeladresse) |
 | `KB_TRUSTED_HOSTS` | leer | erlaubte Hostnamen zusätzlich zu `localhost` und IP-Adressen |
 | `KB_TRUSTED_PROXIES` | leer | Reverse Proxys, deren `X-Forwarded-For` ausgewertet wird |
@@ -67,7 +67,7 @@ Im Assistenten ergänzte Netze und Hostnamen landen in `/data/settings/access` (
 
 ## Anmeldung und Sitzungen
 
-- **Passwörter:** 15 bis 128 Zeichen, keine Pflicht zu Sonderzeichen; abgelehnt werden häufige Passwörter (mitgelieferte Liste, offline), Passwörter mit dem Benutzernamen oder „Knowledgebase“ und Wiederholungen eines Zeichens. Gespeichert als Argon2id (46 MiB, 1 Durchlauf).
+- **Passwörter:** 15 bis 128 Zeichen, keine Pflicht zu Sonderzeichen; abgelehnt werden häufige Passwörter (mitgelieferte Liste, offline), Passwörter mit dem Benutzernamen oder „Katzalog“ (auch dem früheren Namen „Knowledgebase“) und Wiederholungen eines Zeichens. Gespeichert als Argon2id (46 MiB, 1 Durchlauf).
 - **Bremse:** Nach 3 Fehlversuchen von einer Adresse wächst deren Wartezeit (1 s, 2 s, 4 s … bis 15 Minuten). Zusammengezählt wird außerdem je Konto (nach 100 Fehlversuchen, höchstens 1 Minute) und je IPv6-Netz `/64` (nach 100, höchstens 5 Minuten): Das bremst Raten von vielen Adressen aus, ohne dass eine einzelne Adresse ein Konto sperren kann. Jeder Versuch zählt schon vor der Prüfung, damit gleichzeitige Anfragen nicht durchrutschen. Eine erfolgreiche Anmeldung setzt nur den Zähler des Kontos zurück, nicht den der Adresse. Nach 24 Stunden ohne neuen Versuch beginnt ein Zähler von vorn. Meldung und Antwortzeit sind für unbekannte und bekannte Konten gleich. Die Bremse liegt nur im Speicher und beginnt nach einem Neustart von vorn.
 - **Bekannte Geräte:** Nach der ersten Anmeldung merkt sich die App den Browser (Cookie `__Host-kb_device`, 180 Tage ab der letzten Anmeldung, höchstens 20 je Konto). Dort zählen nur noch die eigenen Fehlversuche; wer von anderswo rät, hält die rechtmäßige Person also nicht auf. Ohne Passwort kommt mit dem Cookie niemand hinein. Ein neues Passwort macht alle anderen Geräte des Kontos wieder unbekannt. Bekannte Grenze: In einem neuen Browser kann die Anmeldung stocken, solange viele Adressen gleichzeitig dasselbe Konto angreifen oder ein Rechner im selben IPv6-Netz seine Adresse ständig wechselt. Die Adressen stehen im Log; im zweiten Fall hilft es, die App über IPv4 aufzurufen.
 - **Eigenes Passwort:** Setzt ein Admin das Passwort (neues Konto oder zurückgesetzt), gilt es nur für den Einstieg. Nach der Anmeldung geht nichts anderes, als ein eigenes zu wählen oder sich abzumelden.
@@ -330,24 +330,28 @@ Die Version steht in `Cargo.toml` und unten auf jeder Seite. Vorabversionen hei�
 
 Der Ablauf prüft alles wie die CI, lädt genau das geprüfte Image hoch, signiert es und legt Git-Tag `v<Version>` und Release an. Am Release hängen die Stückliste (SBOM, CycloneDX) der Rust-Bibliotheken und die Liste der Debian-Pakete im Image. Eine Version, die es schon gibt, oder eine ohne Abschnitt in `CHANGELOG.md` lehnt er ab. Bricht nur das Veröffentlichen ab, reicht „Re-run failed jobs“ (bis 30 Tage danach).
 
-**Image-Tags** (`ghcr.io/kaerichris/pupiknows`, nur für amd64)
+**Image-Tags** (`ghcr.io/kaerichris/katzalog`, nur für amd64)
 
 | Tag | Bedeutung |
 | --- | --- |
-| `0.1.0-beta.3` | genau diese Version; empfohlen |
+| Versionsnummer, z. B. `0.1.0` | genau diese Version; empfohlen |
 | `alpha`, `beta` | neueste Vorabversion dieser Art |
 | `latest` | neueste fertige Version, ab `0.1.0` |
+
+Die Versionen bis `0.1.0-beta.3` liegen weiter unter dem früheren Namen `ghcr.io/kaerichris/pupiknows`, neue kommen dort nicht mehr dazu ([Umstieg](installation.md#von-knowledgebase-zu-katzalog)).
 
 Installieren, aktualisieren und zurückgehen: [`installation.md`](installation.md). Debian-Updates kommen erst mit dem nächsten Release ins Image. Die Prüfsumme aus dem Release sichert den Inhalt.
 
 **Signatur:** Ab `0.1.0-beta.2` signiert der Release-Ablauf jedes Image. Sie belegt, dass genau dieses Image im Ablauf `release.yml` dieses Repositorys auf `main` entstanden ist. Einen eigenen Schlüssel dafür gibt es nicht: GitHub weist sich bei [Sigstore](https://www.sigstore.dev/) aus, und dort steht die Signatur in einem öffentlichen Verzeichnis. Prüfen geht auf jedem Rechner mit der [GitHub CLI](https://cli.github.com/), angemeldet mit einem beliebigen Konto und mit der Prüfsumme aus dem Release:
 
 ```sh
-gh attestation verify "oci://ghcr.io/kaerichris/pupiknows@sha256:…" \
-  --repo KaeriChris/pupiknows \
-  --signer-workflow KaeriChris/pupiknows/.github/workflows/release.yml \
+gh attestation verify "oci://ghcr.io/kaerichris/katzalog@sha256:…" \
+  --repo KaeriChris/katzalog \
+  --signer-workflow KaeriChris/katzalog/.github/workflows/release.yml \
   --source-ref refs/heads/main
 ```
+
+`0.1.0-beta.2` und `0.1.0-beta.3` sind unter dem früheren Namen des Repositorys signiert, und der steht fest in der Signatur. Bei ihnen in allen drei Angaben `pupiknows` statt `katzalog` einsetzen. Für neuere Versionen gilt nur der neue Name.
 
 Die App selbst prüft die Signatur nicht, und ohne Prüfung läuft alles wie bisher.
 

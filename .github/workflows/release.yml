@@ -42,6 +42,11 @@ jobs:
           esac
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]] \
             || { echo "::error::Ungültige Version: $version"; exit 1; }
+          # Der Name des Repositorys wird Teil von Image und Signatur. Er muss zu dem
+          # passen, den Doku und Image nennen.
+          repo="$(sed -n 's/^repository = "https:\/\/github\.com\/\(.*\)"$/\1/p' Cargo.toml)"
+          [ "$repo" = "$GITHUB_REPOSITORY" ] \
+            || { echo "::error::Repository heißt $GITHUB_REPOSITORY, in Cargo.toml steht $repo."; exit 1; }
           tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')"
           if grep -qxF "refs/tags/v$version" <<<"$tags"; then
             echo "::error::v$version gibt es schon. Erst die Version in Cargo.toml erhöhen."
@@ -79,7 +84,7 @@ jobs:
           cargo install --locked cargo-cyclonedx@0.5.10
           cargo cyclonedx --format json --override-filename sbom
           mkdir out
-          mv crates/kb-server/sbom.json out/sbom-knowledgebase.cdx.json
+          mv crates/kb-server/sbom.json out/sbom-katzalog.cdx.json
           mv crates/kb-extract/sbom.json out/sbom-kb-extract.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -174,7 +179,7 @@ jobs:
           vorab=()
           [ "$KANAL" = latest ] || vorab=(--prerelease)
           gh release create "v$VERSION" --verify-tag "${vorab[@]}" \
-            --title "Knowledgebase $VERSION" --notes-file notes.md \
+            --title "Katzalog $VERSION" --notes-file notes.md \
             dl/sbom/*.json dl/image/debian-pakete.txt
       # Zuletzt, damit der bewegliche Tag nie auf ein halbes Release zeigt.
       - name: Kanal-Tag weiterschieben

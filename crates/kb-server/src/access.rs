@@ -19,7 +19,7 @@ use crate::{config, db};
 
 /// Höchstzahl zusätzlicher Einträge je Liste.
 pub const MAX_ENTRIES: usize = 32;
-const HEADER: &str = "# Knowledgebase: zusätzliche Netze und Hostnamen (aus der Einrichtung)";
+const HEADER: &str = "# Katzalog: zusätzliche Netze und Hostnamen (aus der Einrichtung)";
 
 /// Zusätzliche Netze und Hostnamen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
