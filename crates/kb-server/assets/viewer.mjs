@@ -1,4 +1,4 @@
-// Knowledgebase – Ansichten für PDF und JSON auf der Eintragsseite.
+// Katzalog – Ansichten für PDF und JSON auf der Eintragsseite.
 //
 // Beide holen die Datei über denselben Download wie „Herunterladen“ (gleiche
 // Rechteprüfung auf dem Server) und zeigen sie nur hier an:

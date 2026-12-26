@@ -4,6 +4,7 @@ Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung a
 
 ## Noch nicht veröffentlicht
 
+- **Neuer Name: Katzalog.** Die App hieß bisher Knowledgebase. Daten, Konten, Schlüssel und Backups bleiben, Einstellungen (`KB_…`) und Befehle auch. **Beim Update in `.env` die ganze Zeile `KB_IMAGE` ersetzen**, denn das Image liegt jetzt unter `ghcr.io/kaerichris/katzalog`. Unter dem alten Namen erscheinen keine Versionen mehr, auch nicht unter dem Tag `beta`. Einzelheiten: `docs/installation.md`, „Von Knowledgebase zu Katzalog“.
 - **Karten verknüpfen:** Eine Karte lässt sich mit Notizen und Dateien verknüpfen, gesucht wird direkt von der Karte aus. Notizen und Dateien zeigen unter „Verwendet in“, welche Karten sie nutzen, das Board zeigt die Zahl der Verknüpfungen. Eine Verknüpfung gibt keine Rechte: Zu sehen ist sie nur für Personen, die beide Seiten öffnen dürfen.
 
 - **Suche ohne Spuren:** Suchwörter und Filter stehen nicht mehr in der Adresse und damit nicht mehr im Browserverlauf oder im Protokoll eines Proxys. Aus einem Eintrag geht es zurück zur Suche und weiter zu den Suchen davor, höchstens drei Schritte. Die App merkt sich das nur kurz im Arbeitsspeicher. Gespeicherte Ansichten bleiben erhalten. Lesezeichen auf eine Suche öffnen nur noch die leere Suchseite; dafür gibt es die Ansichten.

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Knowledgebase – Container-Image.
+# Katzalog – Container-Image.
 # Basis-Images per SHA-256-Digest fixiert; vor jedem Release von Hand aktualisieren.
 
 # ---------- Bauen ----------
@@ -31,8 +31,8 @@ RUN apt-get update \
 
 COPY --from=build /out/ /usr/local/bin/
 
-LABEL org.opencontainers.image.title="Knowledgebase" \
-      org.opencontainers.image.source="https://github.com/KaeriChris/pupiknows"
+LABEL org.opencontainers.image.title="Katzalog" \
+      org.opencontainers.image.source="https://github.com/KaeriChris/katzalog"
 
 ENV KB_LISTEN=0.0.0.0:8080 KB_DATA_DIR=/data
 USER 10001:10001

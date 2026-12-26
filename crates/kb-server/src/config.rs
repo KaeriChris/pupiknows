@@ -10,7 +10,7 @@ use ipnet::IpNet;
 use crate::{quota::Quota, session::Lifetime};
 
 /// Fester Name der Anwendung.
-pub const APP_NAME: &str = "Knowledgebase";
+pub const APP_NAME: &str = "Katzalog";
 
 /// Prüft, ob ein Netz vollständig in den privaten Standardbereichen oder im
 /// CGNAT-Bereich (z. B. Tailscale) liegt. Alles andere wird beim Start gewarnt.

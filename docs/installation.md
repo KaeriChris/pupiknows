@@ -12,13 +12,13 @@ Schritt für Schritt vom leeren Server bis zum geprobten Backup. Was die App im 
 
 ## Installieren
 
-1. Ordner anlegen und die Compose-Vorlage der gewünschten Version holen. Die Versionen stehen unter [Releases](https://github.com/KaeriChris/pupiknows/releases):
+1. Ordner anlegen und die Compose-Vorlage der gewünschten Version holen. Die Versionen stehen unter [Releases](https://github.com/KaeriChris/katzalog/releases):
 
    ```sh
    VERSION=0.1.0-beta.3
    sudo install -d -o "$USER" /opt/knowledgebase
    cd /opt/knowledgebase
-   curl -fLO "https://raw.githubusercontent.com/KaeriChris/pupiknows/v$VERSION/compose.yaml"
+   curl -fLO "https://raw.githubusercontent.com/KaeriChris/katzalog/v$VERSION/compose.yaml"
    ```
 
 2. Hauptschlüssel erzeugen. Er gehört dem Benutzer `10001`, unter dem die App läuft:
@@ -32,11 +32,11 @@ Schritt für Schritt vom leeren Server bis zum geprobten Backup. Was die App im 
 
    **Ohne diesen Schlüssel sind Daten und Backups verloren.** Er steckt in keinem Backup, also getrennt davon aufbewahren. Wer lieber nach jedem Neustart eine Passphrase eingibt, nimmt den [Tresor-Modus](betrieb.md#tresor-modus-passphrase); das geht nur vor der Einrichtung.
 
-3. Datei `.env` anlegen. Die Zeile mit `KB_IMAGE` steht fertig im Release. Wer die Herkunft des Images prüfen will: [Signatur](betrieb.md#versionen-und-releases). Mit der Prüfsumme (`@sha256:…`) startet nur genau dieses Image:
+3. Datei `.env` anlegen. Die Zeile mit `KB_IMAGE` steht fertig im Release; bis `0.1.0-beta.3` heißt das Image darin noch `ghcr.io/kaerichris/pupiknows`. Wer die Herkunft des Images prüfen will: [Signatur](betrieb.md#versionen-und-releases). Mit der Prüfsumme (`@sha256:…`) startet nur genau dieses Image:
 
    ```sh
    KB_BIND_ADDRESS=192.168.1.10
-   KB_IMAGE=ghcr.io/kaerichris/pupiknows:0.1.0-beta.3@sha256:…
+   KB_IMAGE=ghcr.io/kaerichris/katzalog:<Version>@sha256:…
    ```
 
    Oft nützlich: `KB_TRUSTED_HOSTS=kb.home.arpa`, wenn die App über einen Namen erreichbar sein soll. Alle Werte: [Konfiguration](betrieb.md#konfiguration).
@@ -61,7 +61,7 @@ Statt Schritt 1 das ganze Repository holen (Git ab 2.30), `KB_IMAGE` weglassen, 
 
 ```sh
 sudo install -d -o "$USER" /opt/knowledgebase
-git clone --branch v0.1.0-beta.3 https://github.com/KaeriChris/pupiknows.git /opt/knowledgebase
+git clone --branch v0.1.0-beta.3 https://github.com/KaeriChris/katzalog.git /opt/knowledgebase
 cd /opt/knowledgebase
 docker compose up -d --build   # der erste Bau dauert einige Minuten
 ```
@@ -143,7 +143,7 @@ Andere Proxys müssen diese Sperre ebenfalls haben, `Host` unverändert weiterge
 
 ## Update
 
-1. Die Änderungen im [Release](https://github.com/KaeriChris/pupiknows/releases) lesen, auch die der übersprungenen Versionen.
+1. Die Änderungen im [Release](https://github.com/KaeriChris/katzalog/releases) lesen, auch die der übersprungenen Versionen.
 2. Unter **Verwaltung → Backup** ein Backup erstellen und herunterladen. Damit geht es zurück, falls etwas nicht stimmt.
 3. `compose.yaml` der neuen Version holen (Schritt 1 der Installation). Eigene Anpassungen gehören deshalb in `.env` oder `compose.override.yaml`, nicht in diese Datei.
 4. In `.env` bei `KB_IMAGE` die neue Zeile aus dem Release eintragen.
@@ -153,6 +153,15 @@ Andere Proxys müssen diese Sperre ebenfalls haben, `Host` unverändert weiterge
 Wer selbst baut: `git fetch --tags && git checkout v<Version>`, dann `docker compose up -d --build`.
 
 Passt die Datenbank nicht mehr zur neuen Version, stellt die App sie beim Start um und legt vorher eine Kopie der Datenbank unter `/data/db/backups/` an (die letzten 5 bleiben). Debian-Updates für das Image kommen mit dem nächsten Release.
+
+### Von Knowledgebase zu Katzalog
+
+Bis `0.1.0-beta.3` hieß die App Knowledgebase. Das Update läuft wie oben, Daten, Konten, Schlüssel und Backups bleiben. Dabei beachten:
+
+- **`KB_IMAGE` ganz ersetzen**, nicht nur die Versionsnummer: Neue Versionen liegen unter `ghcr.io/kaerichris/katzalog`. Unter `ghcr.io/kaerichris/pupiknows` bleiben nur die alten bis `0.1.0-beta.3`. Auch der Tag `beta` bleibt dort stehen; wer ihn eingetragen hat, bekäme ohne die Änderung keine Updates mehr, und auch keine Fehlermeldung.
+- **Technische Namen bleiben:** Compose-Projekt, Dienst und Programm heißen weiter `knowledgebase`, ebenso die Datenbank, die Backup-Dateien (`knowledgebase-….kbb`) und der Ordner `/opt/knowledgebase`. An ihnen hängen das Volume mit den Daten, eigene Ergänzungen und der Rückweg auf eine ältere Version. Also nichts davon umbenennen: Mit einem anderen Projektnamen legt Compose ein neues, leeres Volume an. Die Daten sind dann nicht weg, liegen aber noch im alten.
+- **Wer selbst baut:** `git remote set-url origin https://github.com/KaeriChris/katzalog.git`. Das selbst gebaute Image heißt jetzt `katzalog:local`; das alte lässt sich nach dem Update mit `docker image rm knowledgebase:local` entfernen.
+- Das selbst signierte Zertifikat bleibt bis zu seiner Erneuerung und nennt so lange den alten Namen.
 
 ## Zurück auf die alte Version
 

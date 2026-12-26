@@ -116,7 +116,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version || 'ci' }}
         run: |
-          DOCKER_BUILDKIT=1 docker build --pull -t knowledgebase:ci \
+          DOCKER_BUILDKIT=1 docker build --pull -t katzalog:ci \
             --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" .
       # KB_TRUST_GATEWAY=true nur hier: der Test läuft über docker-proxy (Quelladresse = Gateway).
@@ -129,7 +129,7 @@ jobs:
           docker run -d --name kb --read-only \
             -v "$RUNNER_TEMP/secrets/kb_master_key:/run/secrets/kb_master_key:ro" -v kb-data:/data --tmpfs /tmp:size=64m,noexec,nosuid,nodev \
             --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
-            -p 127.0.0.1:8080:8080 -e KB_TRUST_GATEWAY=true knowledgebase:ci
+            -p 127.0.0.1:8080:8080 -e KB_TRUST_GATEWAY=true katzalog:ci
           for i in $(seq 1 30); do
             s="$(docker inspect -f '{{.State.Health.Status}}' kb)"
             [ "$s" = healthy ] && break; sleep 2
@@ -144,7 +144,7 @@ jobs:
           ! curl -sk --tls-max 1.2 -o /dev/null https://127.0.0.1:8080/
           ! curl -s -o /dev/null http://127.0.0.1:8080/
           # Das normale Image kennt den Demo-Modus nicht.
-          ! docker run --rm knowledgebase:ci demo 2>&1 | tee /tmp/demo.txt
+          ! docker run --rm katzalog:ci demo 2>&1 | tee /tmp/demo.txt
           grep -q 'Unbekannter Befehl' /tmp/demo.txt
       - name: Image für das Release aufheben
         if: inputs.version != ''
@@ -152,8 +152,8 @@ jobs:
           OUT: ${{ runner.temp }}/release
         run: |
           mkdir "$OUT"
-          docker save knowledgebase:ci -o "$OUT/image.tar"
-          docker run --rm --entrypoint dpkg-query knowledgebase:ci \
+          docker save katzalog:ci -o "$OUT/image.tar"
+          docker run --rm --entrypoint dpkg-query katzalog:ci \
             -W -f '${Package} ${Version}\n' > "$OUT/debian-pakete.txt"
           test -s "$OUT/debian-pakete.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

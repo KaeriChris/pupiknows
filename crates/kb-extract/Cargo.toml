@@ -1,6 +1,6 @@
 [package]
 name = "kb-extract"
-description = "Knowledgebase: isolierter Hilfsprozess für Datei-Parser"
+description = "Katzalog: isolierter Hilfsprozess für Datei-Parser"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

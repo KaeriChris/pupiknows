@@ -1,4 +1,4 @@
-// Knowledgebase – kleine Helfer ohne Inline-Skripte (CSP: script-src 'self').
+// Katzalog – kleine Helfer ohne Inline-Skripte (CSP: script-src 'self').
 // Wird im <head> geladen, damit das Theme vor dem ersten Zeichnen steht.
 (function () {
   "use strict";

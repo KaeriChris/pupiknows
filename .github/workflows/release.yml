@@ -79,7 +79,7 @@ jobs:
           cargo install --locked cargo-cyclonedx@0.5.10
           cargo cyclonedx --format json --override-filename sbom
           mkdir out
-          mv crates/kb-server/sbom.json out/sbom-knowledgebase.cdx.json
+          mv crates/kb-server/sbom.json out/sbom-katzalog.cdx.json
           mv crates/kb-extract/sbom.json out/sbom-kb-extract.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -174,7 +174,7 @@ jobs:
           vorab=()
           [ "$KANAL" = latest ] || vorab=(--prerelease)
           gh release create "v$VERSION" --verify-tag "${vorab[@]}" \
-            --title "Knowledgebase $VERSION" --notes-file notes.md \
+            --title "Katzalog $VERSION" --notes-file notes.md \
             dl/sbom/*.json dl/image/debian-pakete.txt
       # Zuletzt, damit der bewegliche Tag nie auf ein halbes Release zeigt.
       - name: Kanal-Tag weiterschieben

@@ -201,7 +201,7 @@ fn generate(hosts: &[String]) -> Result<(String, String, OffsetDateTime), TlsErr
         }
     }
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::CommonName, "Knowledgebase (selbst signiert)");
+    dn.push(DnType::CommonName, "Katzalog (selbst signiert)");
     params.distinguished_name = dn;
     let now = OffsetDateTime::now_utc();
     params.not_before = now - Duration::hours(1);

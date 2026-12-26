@@ -1,6 +1,6 @@
 [package]
 name = "kb-server"
-description = "Knowledgebase: Webserver und Hauptprozess"
+description = "Katzalog: Webserver und Hauptprozess"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
+# Früherer Name der App. Er bleibt, weil Befehle, Healthcheck und eigene
+# Skripte ihn nennen.
 name = "knowledgebase"
 path = "src/main.rs"
 

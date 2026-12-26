@@ -23,6 +23,9 @@ const M_COST_KIB: u32 = 46 * 1024;
 const T_COST: u32 = 1;
 const P_COST: u32 = 1;
 
+/// Name der App, jetziger und früherer: in Passwörtern leicht zu erraten.
+const APP_NAMES: [&str; 2] = ["katzalog", "knowledgebase"];
+
 /// Gleichzeitige Hash-Berechnungen (je 46 MiB Speicher).
 static HASH_SLOTS: Semaphore = Semaphore::const_new(2);
 
@@ -60,7 +63,7 @@ impl Weakness {
             Self::TooLong => "Das Passwort darf höchstens 128 Zeichen haben.",
             Self::Common => "Dieses Passwort ist zu bekannt. Bitte ein anderes wählen.",
             Self::ContainsName => {
-                "Das Passwort darf den Benutzernamen oder „Knowledgebase“ nicht enthalten."
+                "Das Passwort darf den Benutzernamen oder „Katzalog“ (früher „Knowledgebase“) nicht enthalten."
             }
             Self::Repetitive => "Das Passwort darf nicht aus nur einem Zeichen bestehen.",
             Self::Mismatch => "Die beiden Passwörter stimmen nicht überein.",
@@ -88,7 +91,9 @@ pub fn check_new(password: &str, repeat: &str, username: &str) -> Result<(), Wea
         return Err(Weakness::Common);
     }
     let name = username.to_lowercase();
-    if (name.chars().count() >= 3 && lower.contains(&name)) || lower.contains("knowledgebase") {
+    if (name.chars().count() >= 3 && lower.contains(&name))
+        || APP_NAMES.iter().any(|app| lower.contains(app))
+    {
         return Err(Weakness::ContainsName);
     }
     let mut it = password.chars();
@@ -225,8 +230,9 @@ mod tests {
         );
         let named = "meine Anna ist die Beste";
         assert_eq!(check_new(named, named, "anna"), Err(Weakness::ContainsName));
-        let app = "Mein Knowledgebase Passwort";
-        assert_eq!(check_new(app, app, "bob"), Err(Weakness::ContainsName));
+        for app in ["Mein Katzalog Passwort", "Mein Knowledgebase Passwort"] {
+            assert_eq!(check_new(app, app, "bob"), Err(Weakness::ContainsName));
+        }
         let rep = "ü".repeat(16);
         assert_eq!(check_new(&rep, &rep, "anna"), Err(Weakness::Repetitive));
     }
