@@ -131,7 +131,7 @@ struct EntryPage {
     /// Anhänge fehlen noch.
     parts_hint: Option<&'static str>,
     /// Tags mit kodierter Adresse.
-    tags: Vec<(String, String)>,
+    tags: Vec<String>,
     /// Ziel der Tag-Formulare.
     tags_action: String,
     /// Karten, die diese Datei verwenden.
@@ -251,9 +251,9 @@ pub struct Place {
     folders: Vec<(String, String)>,
     /// Aktueller Ordner als Formularwert.
     folder_value: String,
-    /// Top secret.
+    /// „Ohne Auslesen“.
     secret: bool,
-    /// Automatik ruht, weil „top secret“ entfernt wurde.
+    /// Automatik ruht, weil „Ohne Auslesen“ entfernt wurde.
     paused: bool,
     /// Regeln setzen hier noch die Dokumentart (Ort nicht selbst gewählt).
     by_rules: bool,
@@ -498,7 +498,7 @@ async fn show(
             place: l.place,
             related: l.related,
             parts_hint,
-            tags: crate::tags::with_urls(l.tags),
+            tags: l.tags,
             tags_action: format!("/eintrag/{id}/tags"),
             used_by: l.used_by,
             suggestions: l.suggestions,
@@ -643,7 +643,7 @@ pub struct ClassifyForm {
     /// Beschreibung.
     #[serde(default)]
     note: String,
-    /// „ja“ = top secret.
+    /// „ja“ = „Ohne Auslesen“.
     #[serde(default)]
     secret: String,
 }
@@ -1048,7 +1048,7 @@ pub async fn content_search(
                 &current,
                 id,
                 None,
-                Some("Bei „top secret“ bleibt die Inhaltssuche aus."),
+                Some("Bei „Ohne Auslesen“ bleibt die Inhaltssuche aus."),
                 StatusCode::UNPROCESSABLE_ENTITY,
             )
             .await
@@ -1065,9 +1065,9 @@ struct MailPage {
     csrf: String,
     id: i64,
     title: String,
-    /// Top secret und noch nicht bestätigt: erst die Warnung zeigen.
+    /// „Ohne Auslesen“ und noch nicht bestätigt: erst die Warnung zeigen.
     ask: bool,
-    /// War der Eintrag top secret (Hinweis unter der Ansicht)?
+    /// War der Eintrag „Ohne Auslesen“ (Hinweis unter der Ansicht)?
     secret: bool,
     /// Kopf und Text, wie der Hilfsprozess sie liest; `None`: nicht lesbar.
     text: Option<String>,
@@ -1076,7 +1076,7 @@ struct MailPage {
 
 /// Druckbare Ansicht einer Outlook-Nachricht. Wird bei jedem Aufruf im
 /// Hilfsprozess aus dem Original erzeugt und nicht gespeichert. Bei
-/// „top secret“ erst nach Bestätigung (siehe [`mail_confirmed`]).
+/// „Ohne Auslesen“ erst nach Bestätigung (siehe [`mail_confirmed`]).
 pub async fn mail(
     State(state): State<Arc<AppState>>,
     Extension(current): Extension<Current>,
@@ -1085,7 +1085,7 @@ pub async fn mail(
     show_mail(&state, &current, id, false).await
 }
 
-/// Formular: einmaliges Lesen bei „top secret“ bestätigen.
+/// Formular: einmaliges Lesen bei „Ohne Auslesen“ bestätigen.
 #[derive(Debug, Deserialize)]
 pub struct MailConfirmForm {
     csrf: String,
@@ -1093,7 +1093,7 @@ pub struct MailConfirmForm {
     confirm: String,
 }
 
-/// Mail-Ansicht bei „top secret“ nach bestätigter Warnung: ein einmaliger
+/// Mail-Ansicht bei „Ohne Auslesen“ nach bestätigter Warnung: ein einmaliger
 /// Hilfsprozess liest die Nachricht, endet danach, nichts wird gespeichert.
 pub async fn mail_confirmed(
     State(state): State<Arc<AppState>>,
@@ -1139,7 +1139,7 @@ async fn show_mail(state: &AppState, current: &Current, id: i64, confirmed: bool
             "Für diesen Eintrag gibt es keine Mail-Ansicht.",
         );
     };
-    // „top secret“: ohne Bestätigung wird nichts gelesen, nur gewarnt.
+    // „Ohne Auslesen“: ohne Bestätigung wird nichts gelesen, nur gewarnt.
     let ask = entry.secret && !confirmed;
     let text = if ask {
         None

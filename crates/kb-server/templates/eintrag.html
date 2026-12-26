@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ e.title }}{% endblock %}
 {% block content %}
+{%- if let Some(url) = layout.back %}
+<p class="crumbs"><a href="{{ url }}">← Zurück zur Suche</a></p>
+{%- endif %}
 <p class="crumbs"><a href="/ablage">Ablage</a></p>
 <h1 class="entry-title">{{ e.title }}</h1>
 <p class="lead">{{ e.space_name }}
@@ -81,7 +84,7 @@
 {%- when texts::State::Secret %}
 <section class="card">
   <h2>Inhaltssuche</h2>
-  <p class="hint">Top secret: Der Inhalt wird nicht maschinell gelesen und nicht gespeichert.{% if e.mail %} Die Mail-Ansicht liest sie nur nach Warnung und Bestätigung einmal, ohne zu speichern.{% endif %}</p>
+  <p class="hint">Ohne Auslesen: Der Inhalt wird nicht maschinell gelesen und nicht gespeichert.{% if e.mail %} Die Mail-Ansicht liest sie nur nach Warnung und Bestätigung einmal, ohne zu speichern.{% endif %}</p>
 </section>
 {%- when texts::State::Off %}
 <section class="card">
@@ -150,7 +153,7 @@
     {%- if place.placed %}Liegt in: <a href="/bereiche/{{ e.space_id }}">{{ e.space_name }}</a>
       {%- for (fid, label) in place.path %} › <a href="/ordner/{{ fid }}">{{ label }}</a>{% endfor %}
     {%- else %}<span class="badge">noch nicht eingeordnet</span>{% endif %}
-    {%- if place.secret %} · <span class="badge">top secret</span>{% endif %}
+    {%- if place.secret %} · <span class="badge">ohne Auslesen</span>{% endif %}
   </p>
   {%- if can_write && !place.secret %}
   <form method="post" action="/eintrag/{{ e.id }}/regeln" class="inline-form">
@@ -159,7 +162,7 @@
     <span class="hint">liest die Datei einmal, wenn eine Regel den Inhalt braucht; nichts wird gespeichert außer dem Ergebnis</span>
   </form>
   {%- if place.paused %}
-  <p class="hint">Diese Datei war top secret. Sie wird nicht automatisch gelesen oder sortiert, bis du „Regeln erneut anwenden“ drückst.</p>
+  <p class="hint">Bei dieser Datei war „Ohne Auslesen“ gesetzt. Sie wird nicht automatisch gelesen oder sortiert, bis du „Regeln erneut anwenden“ drückst.</p>
   {%- else if !place.by_rules %}
   <p class="hint">Regeln setzen hier nur noch Tags, denn Dokumentart oder Ordner stehen schon fest.</p>
   {%- endif %}
@@ -189,7 +192,7 @@
     <label>Beschreibung <span class="hint">(optional)</span>
       <textarea class="prose" name="note" rows="3" maxlength="2000">{{ place.note }}</textarea>
     </label>
-    <label class="check"><input type="checkbox" name="secret" value="ja"{% if place.secret %} checked{% endif %}> Manuelle Eingabe / top secret: Inhalt nicht maschinell lesen</label>
+    <label class="check"><input type="checkbox" name="secret" value="ja"{% if place.secret %} checked{% endif %}> <span>Ohne Auslesen<br><span class="hint">Inhalt wird nicht automatisch ausgelesen und keine automatische Indexierung und Tags.</span></span></label>
     <button type="submit" class="btn">Speichern</button>
   </form>
   {%- if place.folders.len() > 1 %}

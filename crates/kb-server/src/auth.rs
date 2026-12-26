@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::{
     Extension, Form,
-    extract::{Request, State},
+    extract::{Query, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Redirect, Response},
@@ -19,6 +19,7 @@ use crate::{
     devices, live,
     pages::{self, Layout},
     password::{self, Verified},
+    recent,
     session::{self, Current, Origin},
     store::Phase,
     throttle::{self, Key},
@@ -88,6 +89,24 @@ fn request_origin(path: &str, headers: &HeaderMap) -> Origin {
     }
 }
 
+/// Öffnet jemand eine Seite? Bilder, Symbole und Anfragen aus Skripten zählen
+/// nicht; ältere Browser ohne Fetch Metadata verrät `Accept`.
+fn opens_page(h: &HeaderMap) -> bool {
+    match h.get("sec-fetch-dest") {
+        Some(dest) => dest.as_bytes() == b"document",
+        None => h
+            .get(header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.contains("text/html")),
+    }
+}
+
+/// Suche, aus der ein Eintrag geöffnet wurde (siehe [`recent`]).
+#[derive(Deserialize)]
+struct OpenedFrom {
+    suche: String,
+}
+
 /// Höchstdauer der Sitzungsprüfung in [`gate`].
 const SESSION_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -99,6 +118,9 @@ pub async fn gate(State(state): State<Arc<AppState>>, mut req: Request, next: Ne
         return next.run(req).await;
     }
     let get = req.method() == Method::GET;
+    // Eine Suche ist ein Formular, ändert aber nichts: Ist die Sitzung abgelaufen,
+    // geht es wie bei jeder Seite zur Anmeldung.
+    let search = path.starts_with("/suche") || path.ends_with("/verknuepfen/suche");
     match state.store.phase() {
         Phase::Locked => {
             if path == "/entsperren" {
@@ -124,7 +146,7 @@ pub async fn gate(State(state): State<Arc<AppState>>, mut req: Request, next: Ne
         if is_live(path) {
             return live::ended();
         }
-        return redirect_or(get, "/anmelden", StatusCode::UNAUTHORIZED);
+        return redirect_or(get || search, "/anmelden", StatusCode::UNAUTHORIZED);
     };
     let life = state.config.session;
     let origin = request_origin(path, req.headers());
@@ -152,6 +174,13 @@ pub async fn gate(State(state): State<Arc<AppState>>, mut req: Request, next: Ne
                 }
                 return redirect_or(get, PASSWORD_PATH, StatusCode::FORBIDDEN);
             }
+            if get && opens_page(req.headers()) {
+                if !recent::on_the_way(path) {
+                    state.recent.forget(&current.token_hash);
+                } else if let Ok(Query(f)) = Query::<OpenedFrom>::try_from_uri(req.uri()) {
+                    state.recent.opened_from(current.token_hash, &f.suche);
+                }
+            }
             req.extensions_mut().insert(current);
             next.run(req).await
         }
@@ -163,7 +192,7 @@ pub async fn gate(State(state): State<Arc<AppState>>, mut req: Request, next: Ne
             } else if !get && path == bestaetigen::PATH {
                 bestaetigen::again(req.uri())
             } else {
-                redirect_or(get, "/anmelden", StatusCode::UNAUTHORIZED)
+                redirect_or(get || search, "/anmelden", StatusCode::UNAUTHORIZED)
             }
         }
         Err(e) => {
@@ -443,6 +472,7 @@ pub async fn logout(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     }
+    state.recent.forget(&current.token_hash);
     tracing::info!(user = %current.user.username, "Abgemeldet");
     let mut res = Redirect::to("/anmelden").into_response();
     if let Some(v) = session::clear_cookie(session::COOKIE) {
@@ -458,6 +488,21 @@ pub async fn logout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_pages_count_as_opened() {
+        let h = |name, value| {
+            let mut h = HeaderMap::new();
+            h.insert(name, HeaderValue::from_static(value));
+            h
+        };
+        assert!(opens_page(&h("sec-fetch-dest", "document")));
+        assert!(opens_page(&h("accept", "text/html,*/*")));
+        // /favicon.ico, Vorschaubilder, Hochladen im Hintergrund.
+        assert!(!opens_page(&h("sec-fetch-dest", "image")));
+        assert!(!opens_page(&h("sec-fetch-dest", "empty")));
+        assert!(!opens_page(&h("accept", "*/*")));
+    }
 
     fn h(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
         let mut m = HeaderMap::new();

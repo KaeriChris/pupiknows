@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
+{%- if let Some(url) = layout.back %}
+<p class="crumbs"><a href="{{ url }}">← Zurück zur Suche</a></p>
+{%- endif %}
 <p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a></p>
 <h1 class="entry-title">{{ title }}</h1>
 <p class="lead"><a href="/bereiche/{{ space_id }}">{{ space_name }}</a> · angelegt {{ created }}{% if let Some(u) = updated %} · geändert {{ u }}{% endif %} · <a href="/notiz/{{ id }}/verlauf">Verlauf (Version {{ version }})</a></p>

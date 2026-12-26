@@ -551,7 +551,7 @@ async fn check_meta(db: &Db, user: i64, raw: RawMeta) -> Result<(i64, Details), 
         secret,
         sender,
         note,
-        // „Top secret“ geht vor: dann wird nichts gelesen.
+        // „Ohne Auslesen“ geht vor: dann wird nichts gelesen.
         content_search: content_search && !secret,
         tags,
     };

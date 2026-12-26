@@ -6,6 +6,9 @@ Eine Überschrift je Version. Der Abschnitt wird beim Release zur Beschreibung a
 
 - **Karten verknüpfen:** Eine Karte lässt sich mit Notizen und Dateien verknüpfen, gesucht wird direkt von der Karte aus. Notizen und Dateien zeigen unter „Verwendet in“, welche Karten sie nutzen, das Board zeigt die Zahl der Verknüpfungen. Eine Verknüpfung gibt keine Rechte: Zu sehen ist sie nur für Personen, die beide Seiten öffnen dürfen.
 
+- **Suche ohne Spuren:** Suchwörter und Filter stehen nicht mehr in der Adresse und damit nicht mehr im Browserverlauf oder im Protokoll eines Proxys. Aus einem Eintrag geht es zurück zur Suche und weiter zu den Suchen davor, höchstens drei Schritte. Die App merkt sich das nur kurz im Arbeitsspeicher. Gespeicherte Ansichten bleiben erhalten. Lesezeichen auf eine Suche öffnen nur noch die leere Suchseite; dafür gibt es die Ansichten.
+- **„Ohne Auslesen“** heißt jetzt, was bisher „top secret“ hieß. Direkt am Haken steht, was er bewirkt. Am Verhalten ändert sich nichts.
+
 ## 0.1.0-beta.3
 
 Vor allem Schutz vor Datenverlust und vor dem Aussperren. Vor dem Update ein Backup erstellen und herunterladen.

@@ -306,7 +306,7 @@ pub async fn fill(db: &Db, x: &Extractor) -> usize {
             Ok(Stored::All(n)) => created += n,
             Ok(Stored::Stopped(n)) => {
                 created += n;
-                // Nachricht verschoben oder „top secret“: offen lassen; ein
+                // Nachricht verschoben oder „Ohne Auslesen“: offen lassen; ein
                 // späterer Durchgang legt die Anhänge im neuen Bereich ab bzw.
                 // gar nicht. Sonst (Recht weg, Nachricht gelöscht) erledigt.
                 let moved = db
@@ -426,7 +426,7 @@ async fn store_parts(
                 add.entries = add.entries.saturating_sub(1);
             }
             // Recht „Schreiben“ weg, oder die Nachricht ist inzwischen weg,
-            // „top secret“ oder verschoben: nichts weiter ablegen.
+            // „Ohne Auslesen“ oder verschoben: nichts weiter ablegen.
             Ok(Err(_)) => return Ok(Stored::Stopped(created)),
             Err(StoreError::Full(_)) => return Ok(Stored::NoRoom { created, add }),
             Err(e) => return Err(e),

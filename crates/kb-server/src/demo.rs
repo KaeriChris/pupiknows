@@ -106,7 +106,7 @@ const SAMPLES: [Sample; 7] = [
         doc_type: Some("Sonstiges"),
         secret: true,
         sender: Some("Bank (Demo)"),
-        note: Some("Top secret: Inhalt wird nicht gelesen, nur diese Angaben."),
+        note: Some("Ohne Auslesen: Inhalt wird nicht gelesen, nur diese Angaben."),
         ..sample(
             "Familie",
             "Kontoauszug",

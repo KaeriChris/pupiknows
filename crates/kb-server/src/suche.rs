@@ -1,5 +1,9 @@
 //! Suchseite: Suchfeld, Treffer mit Fundstellen und Tag-Übersicht, Filter
 //! und gespeicherte Ansichten.
+//!
+//! Was gesucht wird, steht nie in der Adresse, sonst bliebe es im Verlauf des
+//! Browsers und im Protokoll eines Proxys. Eine Suche kommt per Formular, wird
+//! kurz gemerkt ([`recent`]) und unter einer zufälligen Kennung gezeigt.
 
 use std::{sync::Arc, time::Duration};
 
@@ -7,7 +11,7 @@ use askama::Template;
 use axum::{
     Extension, Form,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{StatusCode, Uri},
     response::{IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
@@ -19,6 +23,7 @@ use crate::{
     entries::Kind,
     folders,
     pages::{self, Layout, Section},
+    recent,
     rules::FileType,
     search::{self, Choices, Filter, Form as Art, Found, Shown},
     session::Current,
@@ -32,11 +37,10 @@ static SLOTS: Slots = Slots::new(4, 2);
 /// So lange wartet eine Suche auf einen freien Platz.
 const WAIT: Duration = Duration::from_secs(10);
 
-/// Tag mit Adresse und Anzahl (Übersicht).
+/// Tag mit Anzahl (Übersicht).
 #[derive(Debug)]
 struct TagRow {
     tag: String,
-    url: String,
     count: i64,
 }
 
@@ -49,7 +53,7 @@ struct Row {
     doc_type: Option<String>,
     date: Option<String>,
     when: String,
-    tags: Vec<(String, String)>,
+    tags: Vec<String>,
     shown: Shown,
 }
 
@@ -79,7 +83,6 @@ struct Select {
 struct ViewRow {
     id: i64,
     name: String,
-    url: String,
 }
 
 #[derive(Template)]
@@ -90,18 +93,23 @@ struct SearchPage {
     search: Search,
     selects: Vec<Select>,
     /// Gesetzte Filter: Anzeige und dieselbe Suche ohne ihn.
-    active: Vec<(String, String)>,
+    active: Vec<(String, Search)>,
     error: Option<&'static str>,
     results: Option<Results>,
+    /// Kennung der gezeigten Suche, sonst leer.
+    id: String,
+    /// Adresse der Suche davor.
+    before: Option<String>,
     tags: Vec<TagRow>,
     views: Vec<ViewRow>,
 }
 
 /// Eingaben der Suchseite. Alles Text, damit leere Felder und Unsinn keine
 /// Fehlerseite ergeben.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct SearchQuery {
-    q: Option<String>,
+    /// Suchbegriffe.
+    pub(crate) q: Option<String>,
     tag: Option<String>,
     art: Option<String>,
     typ: Option<String>,
@@ -109,8 +117,46 @@ pub struct SearchQuery {
     person: Option<String>,
     von: Option<String>,
     bis: Option<String>,
-    /// Seite ab 1.
-    seite: Option<String>,
+}
+
+impl SearchQuery {
+    /// Kürzt alles auf ein Zeichen mehr als erlaubt: So bleibt „zu lang“
+    /// erkennbar, ohne beliebig viel zu merken.
+    fn shortened(self) -> Self {
+        let cut = |s: Option<String>| {
+            s.map(|s| s.chars().take(search::MAX_QUERY + 1).collect::<String>())
+        };
+        Self {
+            q: cut(self.q),
+            tag: cut(self.tag),
+            art: cut(self.art),
+            typ: cut(self.typ),
+            bereich: cut(self.bereich),
+            person: cut(self.person),
+            von: cut(self.von),
+            bis: cut(self.bis),
+        }
+    }
+}
+
+impl From<&Search> for SearchQuery {
+    fn from(s: &Search) -> Self {
+        let mut out = Self::default();
+        for (name, value) in s.fields() {
+            let field = match name {
+                "q" => &mut out.q,
+                "tag" => &mut out.tag,
+                "art" => &mut out.art,
+                "typ" => &mut out.typ,
+                "bereich" => &mut out.bereich,
+                "person" => &mut out.person,
+                "von" => &mut out.von,
+                _ => &mut out.bis,
+            };
+            *field = Some(value);
+        }
+        out
+    }
 }
 
 /// Geprüfte Suche: Suchbegriffe wie eingegeben, dazu die Filter.
@@ -188,7 +234,7 @@ impl Search {
         (Self { q, filter }, words, error)
     }
 
-    /// Gesetzte Felder für Formular und Adresse.
+    /// Gesetzte Felder für Formulare und gespeicherte Ansichten.
     fn fields(&self) -> Vec<(&'static str, String)> {
         let f = &self.filter;
         let id = |i: Option<i64>| i.map(|i| i.to_string());
@@ -207,7 +253,7 @@ impl Search {
         .collect()
     }
 
-    /// Die Suche als Adresse ohne Pfad.
+    /// Die Suche als Text für eine gespeicherte Ansicht.
     fn query(&self) -> String {
         self.fields()
             .iter()
@@ -216,23 +262,14 @@ impl Search {
             .join("&")
     }
 
-    /// Adresse einer Seite der Suche (ab 0).
-    fn url(&self, page: usize) -> String {
-        let mut url = with_query(&self.query());
-        if page > 0 {
-            url.push_str(&format!("&seite={}", page + 1));
-        }
-        url
-    }
-
-    /// Gesetzte Filter mit Anzeige und der Adresse ohne sie.
-    fn active(&self, spaces: &[(i64, String)], choices: &Choices) -> Vec<(String, String)> {
+    /// Gesetzte Filter mit Anzeige und der Suche ohne sie.
+    fn active(&self, spaces: &[(i64, String)], choices: &Choices) -> Vec<(String, Self)> {
         let f = &self.filter;
         let mut out = Vec::new();
         let mut add = |label: String, change: fn(&mut Filter)| {
             let mut other = self.clone();
             change(&mut other.filter);
-            out.push((label, other.url(0)));
+            out.push((label, other));
         };
         if let Some(t) = &f.tag {
             add(format!("Tag: {t}"), |f| f.tag = None);
@@ -306,25 +343,17 @@ fn name_of(list: &[(i64, String)], id: i64) -> String {
         .map_or_else(|| "nicht verfügbar".to_owned(), |l| l.1.clone())
 }
 
-fn with_query(query: &str) -> String {
-    if query.is_empty() {
-        "/suche".to_owned()
-    } else {
-        format!("/suche?{query}")
-    }
-}
-
 /// `JJJJ-MM-TT` als `TT.MM.JJJJ`.
 pub fn german_date(d: &str) -> String {
     d.rsplit('-').collect::<Vec<_>>().join(".")
 }
 
-fn results(found: Found, words: &[String], search: &Search, page: usize) -> Results {
+fn results(found: Found, words: &[String], id: &str, page: usize) -> Results {
     let last = page + 1 >= search::MAX_PAGE;
     Results {
         first: page * search::PAGE + 1,
-        newer: page.checked_sub(1).map(|p| search.url(p)),
-        older: (found.more && !last).then(|| search.url(page + 1)),
+        newer: page.checked_sub(1).map(|p| recent::url(id, p + 1)),
+        older: (found.more && !last).then(|| recent::url(id, page + 2)),
         capped: found.more && last,
         rows: found
             .hits
@@ -332,9 +361,9 @@ fn results(found: Found, words: &[String], search: &Search, page: usize) -> Resu
             .map(|h| Row {
                 shown: search::show(&h, words),
                 href: match h.kind {
-                    Kind::Note => format!("/notiz/{}", h.id),
-                    Kind::Card => format!("/karte/{}", h.id),
-                    _ => format!("/eintrag/{}", h.id),
+                    Kind::Note => format!("/notiz/{}?suche={id}", h.id),
+                    Kind::Card => format!("/karte/{}?suche={id}", h.id),
+                    _ => format!("/eintrag/{}?suche={id}", h.id),
                 },
                 kind: match h.kind {
                     Kind::Note => "Notiz",
@@ -346,7 +375,7 @@ fn results(found: Found, words: &[String], search: &Search, page: usize) -> Resu
                 doc_type: h.doc_type,
                 date: h.doc_date.as_deref().map(german_date),
                 when: token::format_utc(h.updated_at),
-                tags: tags::with_urls(h.tags),
+                tags: h.tags,
             })
             .collect(),
     }
@@ -368,35 +397,128 @@ pub fn busy(state: &AppState, current: &Current) -> Response {
     )
 }
 
-/// Suchseite. Die Eingabe steht in der Adresse, damit „Zurück“ und Lesezeichen
-/// gehen; das Protokoll der App enthält sie nicht.
+/// Merkt eine Suche und leitet zu ihren Treffern weiter.
+fn remember(state: &AppState, current: &Current, query: SearchQuery, failed: bool) -> Response {
+    match state.recent.push(current.token_hash, query, failed) {
+        Ok(id) => Redirect::to(&recent::url(&id, 1)).into_response(),
+        Err(e) => {
+            tracing::error!(error = %e, "Suche: keine Zufallszahlen");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Formular der Suche.
+#[derive(Deserialize)]
+pub struct SearchForm {
+    csrf: String,
+    /// Kennung der Suche, von deren Seite das Formular kommt.
+    #[serde(default)]
+    aus: String,
+    #[serde(flatten)]
+    search: SearchQuery,
+}
+
+/// Nimmt eine Suche an.
+pub async fn search(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Form(form): Form<SearchForm>,
+) -> Response {
+    if !current.csrf_ok(&form.csrf) {
+        return pages::csrf_failed(&state);
+    }
+    state.recent.opened_from(current.token_hash, &form.aus);
+    let (search, _, error) = Search::parse(&form.search);
+    if error.is_some() {
+        // Wie eingegeben, damit die Seite die Meldung zeigt.
+        remember(&state, &current, form.search.shortened(), true)
+    } else if search == Search::default() {
+        Redirect::to("/suche").into_response()
+    } else {
+        remember(&state, &current, SearchQuery::from(&search), false)
+    }
+}
+
+/// Leere Suchseite mit Ansichten und allen Tags.
 pub async fn page(
     State(state): State<Arc<AppState>>,
     Extension(current): Extension<Current>,
-    Query(input): Query<SearchQuery>,
 ) -> Response {
+    show(&state, &current, None).await
+}
+
+/// Seite der Treffer.
+#[derive(Debug, Deserialize)]
+pub struct PageQuery {
+    /// Ab 1.
+    seite: Option<String>,
+}
+
+/// Zeigt eine gemerkte Suche.
+pub async fn hits(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Path(id): Path<String>,
+    Query(p): Query<PageQuery>,
+) -> Response {
+    let page = p.seite.as_deref().and_then(|s| s.parse::<usize>().ok());
+    let page = page.unwrap_or(1).clamp(1, search::MAX_PAGE);
+    let Some((query, before)) = state.recent.show(current.token_hash, &id, page) else {
+        return pages::error_page(
+            &state,
+            &current,
+            StatusCode::NOT_FOUND,
+            "Suche verworfen",
+            "Diese Suche ist nicht mehr gemerkt. Bitte suche unter „Suche“ neu.",
+        );
+    };
+    let open = Open {
+        id,
+        query,
+        before,
+        page: page - 1,
+    };
+    show(&state, &current, Some(open)).await
+}
+
+/// Gemerkte Suche beim Anzeigen.
+struct Open {
+    id: String,
+    query: SearchQuery,
+    before: Option<String>,
+    /// Ab 0.
+    page: usize,
+}
+
+async fn show(state: &AppState, current: &Current, open: Option<Open>) -> Response {
     let Some(db) = state.store.db() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let uid = current.user.id;
-    let page = input
-        .seite
-        .as_deref()
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(1)
-        .clamp(1, search::MAX_PAGE)
-        - 1;
+    let Open {
+        id,
+        query: input,
+        before,
+        page,
+    } = open.unwrap_or_else(|| Open {
+        id: String::new(),
+        query: SearchQuery::default(),
+        before: None,
+        page: 0,
+    });
     let (search, words, error) = Search::parse(&input);
     let wanted = error.is_none() && (!words.is_empty() || !search.filter.is_empty());
     let Some(slot) = slot(uid).await else {
-        return busy(&state, &current);
+        return busy(state, current);
     };
-    let shown = search.clone();
+    let filter = search.filter.clone();
+    let for_links = id.clone();
     let res: Result<_, DbError> = async {
         let (found, loaded, words, slot) = db
             .call(move |c| {
                 let found = if wanted {
-                    Some(search::run(c, uid, &words, &shown.filter, page)?)
+                    Some(search::run(c, uid, &words, &filter, page)?)
                 } else {
                     None
                 };
@@ -413,13 +535,13 @@ pub async fn page(
                 let loaded = (all, spaces, search::choices(c, uid)?, views::list(c, uid)?);
                 // Der Platz wandert mit, damit er auch nach einem Abbruch der
                 // Anfrage belegt bleibt, bis die Arbeit wirklich endet.
-                Ok((found.map(|f| (f, shown)), loaded, words, slot))
+                Ok((found, loaded, words, slot))
             })
             .await?;
         // Auszüge rechnen, ohne die Datenbank oder andere Anfragen aufzuhalten.
         let results = tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            found.map(|(f, search)| results(f, &words, &search, page))
+            found.map(|f| results(f, &words, &for_links, page))
         })
         .await
         .map_err(|e| DbError::Io(std::io::Error::other(e)))?;
@@ -432,17 +554,18 @@ pub async fn page(
     };
     pages::render_status(
         &SearchPage {
-            layout: Layout::new(&state, Some(Section::Suche), &current),
+            layout: Layout::new(state, Some(Section::Suche), current),
             csrf: current.csrf.clone(),
             selects: search.selects(&spaces, &choices),
             active: search.active(&spaces, &choices),
             search,
             error,
             results,
+            id,
+            before,
             tags: all
                 .into_iter()
                 .map(|c| TagRow {
-                    url: tags::url(&c.tag),
                     tag: c.tag,
                     count: c.count,
                 })
@@ -452,7 +575,6 @@ pub async fn page(
                 .map(|v| ViewRow {
                     id: v.id,
                     name: v.name,
-                    url: with_query(&v.query),
                 })
                 .collect(),
         },
@@ -475,6 +597,9 @@ pub struct SaveForm {
     csrf: String,
     #[serde(default)]
     name: String,
+    /// Wie in [`SearchForm`].
+    #[serde(default)]
+    aus: String,
     #[serde(flatten)]
     search: SearchQuery,
 }
@@ -504,6 +629,7 @@ pub async fn save_view(
         return refuse("Der Name braucht 1 bis 64 Zeichen ohne Steuerzeichen.");
     };
     // Gespeichert wird nur, was die App selbst wieder zusammensetzt.
+    state.recent.opened_from(current.token_hash, &form.aus);
     let (search, _, error) = Search::parse(&form.search);
     if let Some(e) = error {
         return refuse(e);
@@ -514,16 +640,50 @@ pub async fn save_view(
     }
     let uid = current.user.id;
     match db.call(move |c| views::save(c, uid, &name, &query)).await {
-        Ok(true) => Redirect::to(&search.url(0)).into_response(),
+        Ok(true) => remember(&state, &current, SearchQuery::from(&search), false),
         Ok(false) => refuse("Mehr als 50 Ansichten gehen nicht. Bitte zuerst eine löschen."),
         Err(e) => db_error(&e),
     }
 }
 
-/// Formular „Ansicht löschen“.
+/// Formular „Ansicht öffnen“ oder „Ansicht löschen“.
 #[derive(Debug, Deserialize)]
-pub struct DeleteForm {
+pub struct ViewForm {
     csrf: String,
+}
+
+/// Öffnet eine eigene Ansicht.
+pub async fn open_view(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Path(id): Path<i64>,
+    Form(form): Form<ViewForm>,
+) -> Response {
+    if !current.csrf_ok(&form.csrf) {
+        return pages::csrf_failed(&state);
+    }
+    let Some(db) = state.store.db() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let uid = current.user.id;
+    let view = match db.call(move |c| views::get(c, uid, id)).await {
+        Ok(Some(v)) => v,
+        Ok(None) => return pages::not_found(State(state), Some(Extension(current))).await,
+        Err(e) => return db_error(&e),
+    };
+    match stored(&view) {
+        Some(q) => remember(&state, &current, q, false),
+        None => {
+            tracing::error!(id, "Ansicht nicht lesbar");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// Liest, was [`Search::query`] geschrieben hat.
+fn stored(query: &str) -> Option<SearchQuery> {
+    let uri = Uri::builder().path_and_query(format!("/?{query}")).build();
+    Some(Query::try_from_uri(&uri.ok()?).ok()?.0)
 }
 
 /// Löscht eine eigene Ansicht.
@@ -531,7 +691,7 @@ pub async fn delete_view(
     State(state): State<Arc<AppState>>,
     Extension(current): Extension<Current>,
     Path(id): Path<i64>,
-    Form(form): Form<DeleteForm>,
+    Form(form): Form<ViewForm>,
 ) -> Response {
     if !current.csrf_ok(&form.csrf) {
         return pages::csrf_failed(&state);
@@ -565,12 +725,11 @@ mod tests {
             person: get("person"),
             von: get("von"),
             bis: get("bis"),
-            seite: None,
         }
     }
 
     #[test]
-    fn links_keep_the_whole_search() {
+    fn views_keep_the_whole_search() {
         let all = [
             ("q", "a&b ä"),
             ("tag", "x y"),
@@ -583,14 +742,17 @@ mod tests {
         ];
         let (s, _, error) = Search::parse(&input(&all));
         assert_eq!(error, None);
+        let query = s.query();
         assert_eq!(
-            s.url(2),
-            "/suche?q=a%26b%20%C3%A4&tag=x%20y&art=pdf&typ=1&bereich=2&person=3\
-             &von=2025-01-01&bis=2025-12-31&seite=3"
+            query,
+            "q=a%26b%20%C3%A4&tag=x%20y&art=pdf&typ=1&bereich=2&person=3\
+             &von=2025-01-01&bis=2025-12-31"
         );
+        let read = stored(&query).unwrap();
+        assert_eq!(read, SearchQuery::from(&s));
+        assert_eq!(Search::parse(&read).0, s, "Ansicht öffnen");
         let again: Vec<_> = s.fields();
         assert!(again.iter().map(|(k, v)| (*k, &**v)).eq(all));
-        assert_eq!(Search::default().url(0), "/suche");
         assert_eq!(german_date("2025-03-07"), "07.03.2025");
     }
 
@@ -625,11 +787,15 @@ mod tests {
             people: vec![],
         };
         let want = [
-            ("Dokumentart: Rechnung", "/suche?q=x&bereich=7"),
-            ("Bereich: nicht verfügbar", "/suche?q=x&typ=1"),
+            ("Dokumentart: Rechnung", "q=x&bereich=7"),
+            ("Bereich: nicht verfügbar", "q=x&typ=1"),
         ];
         let got = s.active(&[(2, "Team".into())], &choices);
-        assert!(got.iter().map(|(a, b)| (&**a, &**b)).eq(want));
+        assert!(
+            got.iter()
+                .map(|(a, b)| (&**a, b.query()))
+                .eq(want.map(|(a, b)| (a, b.to_owned())))
+        );
         let selects = s.selects(&[(2, "Team".into())], &choices);
         let chosen: Vec<_> = selects
             .iter()

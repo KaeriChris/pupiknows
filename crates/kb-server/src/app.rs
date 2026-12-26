@@ -26,7 +26,9 @@ use crate::{
     karte,
     live::{self, Live},
     net::{AccessPolicy, SharedPolicy, Verdict},
-    notiz, notiz_verlauf, ordner, pages, regel_konflikte, regeln, setup,
+    notiz, notiz_verlauf, ordner, pages,
+    recent::Recent,
+    regel_konflikte, regeln, setup,
     store::{Phase, Store},
     suche, tagseite,
     throttle::Throttle,
@@ -56,6 +58,8 @@ pub struct AppState {
     pub backups: admin_backup::Jobs,
     /// Offene Seiten, die Änderungen sofort zeigen.
     pub live: Arc<Live>,
+    /// Letzte Suchen je Sitzung für „Zurück zur Suche“.
+    pub recent: Recent,
 }
 
 impl AppState {
@@ -201,8 +205,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/ordner/{id}/neu", post(ordner::create_below))
         .route("/ordner/{id}/name", post(ordner::rename))
         .route("/ordner/{id}/loeschen", post(ordner::delete))
-        .route("/suche", get(suche::page))
+        .route("/suche", get(suche::page).post(suche::search))
+        .route("/suche/treffer/{id}", get(suche::hits))
         .route("/suche/ansichten", post(suche::save_view))
+        .route("/suche/ansichten/{id}", post(suche::open_view))
         .route("/suche/ansichten/{id}/loeschen", post(suche::delete_view))
         .route("/arbeitsbereich", get(notiz::list))
         .route(
@@ -264,6 +270,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/karte/{id}/verknuepfen",
             get(verknuepfen::page).post(verknuepfen::set),
+        )
+        .route(
+            "/karte/{id}/verknuepfen/suche",
+            get(verknuepfen::hits).post(verknuepfen::search),
         )
         .route("/karte/{id}/checkliste", post(karte::add_check))
         .route("/karte/{id}/checkliste/{check}", post(karte::set_check))

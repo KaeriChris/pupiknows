@@ -1,9 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Suche{% endblock %}
 {% block content %}
+{%- if let Some(url) = before %}
+<p class="crumbs"><a href="{{ url }}">← Zurück zur vorigen Suche</a></p>
+{%- endif %}
 <h1>Suche</h1>
 <search>
-  <form method="get" action="/suche" class="search-form">
+  <form method="post" action="/suche" class="search-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="aus" value="{{ id }}">
     <label class="sr-only" for="q">Suchbegriffe</label>
     <input type="search" id="q" name="q" value="{{ search.q }}" maxlength="200" autocomplete="off" placeholder="z. B. Strom Rechnung 2025"{% if results.is_none() %} autofocus{% endif %}>
     <button type="submit" class="btn">Suchen</button>
@@ -39,8 +44,17 @@
 </search>
 {%- if !active.is_empty() %}
 <ul class="tag-list" aria-label="Gesetzte Filter">
-  {%- for (label, url) in active %}
-  <li class="tag">{{ label }} <a href="{{ url }}" aria-label="Filter {{ label }} aufheben">×</a></li>
+  {%- for (label, rest) in active %}
+  <li class="tag">{{ label }}
+    <form method="post" action="/suche" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="aus" value="{{ id }}">
+      {%- for (name, value) in rest.fields() %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}">
+      {%- endfor %}
+      <button type="submit" class="tag-remove" aria-label="Filter {{ label }} aufheben">×</button>
+    </form>
+  </li>
   {%- endfor %}
 </ul>
 {%- endif %}
@@ -66,8 +80,8 @@
       {%- endif %}
       {%- if !h.tags.is_empty() %}
       <ul class="tag-list" aria-label="Tags">
-        {%- for (t, u) in h.tags %}
-        <li class="tag"><a href="/suche?tag={{ u }}">{{ t }}</a></li>
+        {%- for t in h.tags %}
+        <li class="tag"><form method="post" action="/suche" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="aus" value="{{ id }}"><button name="tag" value="{{ t }}" class="tag-link">{{ t }}</button></form></li>
         {%- endfor %}
       </ul>
       {%- endif %}
@@ -90,6 +104,7 @@
   {%- endif %}
   <form method="post" action="/suche/ansichten" class="inline-form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="aus" value="{{ id }}">
     {%- for (name, value) in search.fields() %}
     <input type="hidden" name="{{ name }}" value="{{ value }}">
     {%- endfor %}
@@ -107,7 +122,11 @@
   <h2>Meine Ansichten</h2>
   <ul class="tag-list">
     {%- for v in views %}
-    <li class="tag"><a href="{{ v.url }}">{{ v.name }}</a>
+    <li class="tag">
+      <form method="post" action="/suche/ansichten/{{ v.id }}" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="tag-link">{{ v.name }}</button>
+      </form>
       <form method="post" action="/suche/ansichten/{{ v.id }}/loeschen" class="inline">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button type="submit" class="tag-remove" aria-label="Ansicht {{ v.name }} löschen">×</button>
@@ -124,7 +143,7 @@
   {%- else %}
   <ul class="tag-list">
     {%- for t in tags %}
-    <li class="tag"><a href="/suche?tag={{ t.url }}">{{ t.tag }}</a> <span class="hint">{{ t.count }}</span></li>
+    <li class="tag"><form method="post" action="/suche" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button name="tag" value="{{ t.tag }}" class="tag-link">{{ t.tag }}</button></form> <span class="hint">{{ t.count }}</span></li>
     {%- endfor %}
   </ul>
   {%- endif %}

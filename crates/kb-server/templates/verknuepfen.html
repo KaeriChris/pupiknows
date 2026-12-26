@@ -5,7 +5,8 @@
 <h1 class="entry-title">{{ title }}</h1>
 <p class="lead">Notiz oder Datei mit dieser Karte verknüpfen</p>
 <search>
-  <form method="get" action="/karte/{{ id }}/verknuepfen" class="search-form">
+  <form method="post" action="/karte/{{ id }}/verknuepfen/suche" class="search-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="sr-only" for="q">Suchbegriffe</label>
     <input type="search" id="q" name="q" value="{{ q }}" maxlength="200" autocomplete="off" placeholder="Titel, Tag oder Text">
     <button type="submit" class="btn">Suchen</button>

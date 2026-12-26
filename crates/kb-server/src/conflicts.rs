@@ -730,7 +730,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nothing_runs_after_top_secret_until_asked() {
+    async fn nothing_runs_after_unread_until_asked() {
         let w = world().await;
         w.rule(w.space, by_name("A", "strom", w.invoice)).await;
         let id = w

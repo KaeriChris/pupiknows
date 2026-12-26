@@ -1,7 +1,7 @@
 //! Text aus Dateien: TXT, JSON, PDF und Outlook-Nachrichten (.msg).
 //!
 //! Gespeichert wird der Text nur bei aktivierter Inhaltssuche;
-//! im Standard und bei „top secret“ nie.
+//! im Standard und bei „Ohne Auslesen“ nie.
 //!
 //! Wie die Vorschaubilder gehört der Text zum Blob und entsteht im Hintergrund
 //! im isolierten Hilfsprozess. Welche Art ausgelesen wird, entscheiden Inhalt
@@ -64,7 +64,7 @@ fn kind_name(k: Kind) -> &'static str {
 pub enum State {
     /// Diese Datei hat keinen Text (Bild, unbekannte Art).
     NotApplicable,
-    /// „Manuelle Eingabe / top secret“: wird nicht maschinell gelesen.
+    /// „Ohne Auslesen“: wird nicht maschinell gelesen.
     Secret,
     /// Inhaltssuche aus (Standard): kein Text gespeichert.
     Off,
@@ -87,7 +87,7 @@ pub fn for_entry(c: &Connection, user: i64, id: i64) -> Result<Result<State, Den
         Ok(e) => e,
         Err(d) => return Ok(Err(d)),
     };
-    // „Top secret“: nie gelesen und nie angezeigt, auch wenn dieselbe Datei
+    // „Ohne Auslesen“: nie gelesen und nie angezeigt, auch wenn dieselbe Datei
     // anderswo ohne den Haken liegt.
     if entry.secret {
         return Ok(Ok(State::Secret));
@@ -250,7 +250,7 @@ pub(crate) async fn fill(db: &Db, x: &Extractor) {
             .call(move |c| {
                 let tx = c.transaction()?;
                 // Der Blob kann inzwischen gelöscht sein, oder kein Eintrag mit
-                // ihm will den Text mehr (Inhaltssuche aus, „top secret“).
+                // ihm will den Text mehr (Inhaltssuche aus, „Ohne Auslesen“).
                 let n = tx.execute(
                     "INSERT INTO texts (blob_id, kind, body, created_at) \
                      SELECT id, ?2, ?3, ?4 FROM blobs WHERE id = ?1 \
@@ -685,7 +685,7 @@ pub(crate) mod tests {
         assert_eq!(state(plain).await, State::Off);
         assert_eq!(count().await, 0);
 
-        // Top secret: Inhaltssuche lässt sich weder beim Hochladen noch später einschalten.
+        // „Ohne Auslesen“: Inhaltssuche lässt sich weder beim Hochladen noch später einschalten.
         let secret = add(true, true).await;
         fill(&db, &extractor()).await;
         assert_eq!(state(secret).await, State::Secret);

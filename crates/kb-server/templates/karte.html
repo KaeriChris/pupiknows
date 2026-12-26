@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ card.entry.title }}{% endblock %}
 {% block content %}
+{%- if let Some(url) = layout.back %}
+<p class="crumbs"><a href="{{ url }}">← Zurück zur Suche</a></p>
+{%- endif %}
 <p class="crumbs"><a href="/arbeitsbereich">Arbeitsbereich</a> › <a href="/bereiche/{{ card.board.space.id }}">{{ space_name }}</a> › <a href="/board/{{ card.board.id }}#liste-{{ card.list_id }}">{{ card.board.title }}</a></p>
 <h1 class="entry-title">{{ card.entry.title }}</h1>
 <p class="lead">Karte in „{{ self.list_title() }}“ · angelegt {{ created }}{% if let Some(u) = updated %} · geändert {{ u }}{% endif %}</p>
@@ -94,7 +97,8 @@
   </ul>
   {%- endif %}
   {%- if can_write %}
-  <form method="get" action="/karte/{{ id }}/verknuepfen" class="inline-form">
+  <form method="post" action="/karte/{{ id }}/verknuepfen/suche" class="inline-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Verknüpfen mit <input type="search" name="q" maxlength="200" autocomplete="off" placeholder="Titel, Tag oder Text"></label>
     <button type="submit" class="btn-quiet">Suchen</button>
   </form>
