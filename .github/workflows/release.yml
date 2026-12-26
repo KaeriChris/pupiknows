@@ -42,6 +42,11 @@ jobs:
           esac
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]] \
             || { echo "::error::Ungültige Version: $version"; exit 1; }
+          # Der Name des Repositorys wird Teil von Image und Signatur. Er muss zu dem
+          # passen, den Doku und Image nennen.
+          repo="$(sed -n 's/^repository = "https:\/\/github\.com\/\(.*\)"$/\1/p' Cargo.toml)"
+          [ "$repo" = "$GITHUB_REPOSITORY" ] \
+            || { echo "::error::Repository heißt $GITHUB_REPOSITORY, in Cargo.toml steht $repo."; exit 1; }
           tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')"
           if grep -qxF "refs/tags/v$version" <<<"$tags"; then
             echo "::error::v$version gibt es schon. Erst die Version in Cargo.toml erhöhen."

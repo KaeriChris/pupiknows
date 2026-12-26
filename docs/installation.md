@@ -170,7 +170,7 @@ Eine ältere Version öffnet eine umgestellte Datenbank nicht („kein Downgrade
 **Mit dem Backup von vor dem Update** (empfohlen, enthält auch die Dateien):
 
 1. `docker compose stop`
-2. In `.env` bei `KB_IMAGE` wieder die alte Version eintragen und deren `compose.yaml` holen.
+2. In `.env` bei `KB_IMAGE` wieder die alte Version eintragen und deren `compose.yaml` holen. Bis `0.1.0-beta.3` heißt das Image `ghcr.io/kaerichris/pupiknows`; am sichersten ist die ganze Zeile aus dem alten Release.
 3. Das Backup [einspielen](#backup-einspielen) und starten.
 
 **Ohne dieses Backup** bleibt die Kopie der Datenbank, die beim Update entstanden ist. Dateien, die seit dem Update endgültig gelöscht wurden, fehlen dann. Umgekehrt kennt die Kopie Dateien nicht, die seit dem Update dazukamen: Versionen bis `0.1.0-beta.2` löschen sie beim Start, neuere nach 30 Tagen. Die Befehle unten legen deshalb neben der jetzigen Datenbank auch alle Dateien beiseite (als zweiter Verweis auf dieselben Daten, das braucht kaum Platz). Schritt 1 und 2 wie oben, danach:
