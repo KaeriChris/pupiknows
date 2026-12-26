@@ -116,7 +116,7 @@ pub fn normalize_stored(c: &Connection) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Prozent-Kodierung für einen Tag in einer Adresse (`/suche?tag=…`): alles
+/// Prozent-Kodierung für Werte einer gespeicherten Ansicht (`tag=…`): alles
 /// außer `A-Z a-z 0-9 - . _ ~` wird kodiert.
 pub fn url(tag: &str) -> String {
     use std::fmt::Write;
@@ -129,16 +129,6 @@ pub fn url(tag: &str) -> String {
         }
     }
     out
-}
-
-/// Tags mit kodierter Adresse, für Vorlagen.
-pub fn with_urls(tags: Vec<String>) -> Vec<(String, String)> {
-    tags.into_iter()
-        .map(|t| {
-            let u = url(&t);
-            (t, u)
-        })
-        .collect()
 }
 
 /// Tags eines Eintrags, alphabetisch.

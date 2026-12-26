@@ -81,18 +81,18 @@
       </details>
       <div class="read-hint"><p>Standard: Der Inhalt wird nach dem Hochladen einmal gelesen, damit die Regeln des Bereichs Tags und Dokumentart setzen und bei Mails der Absender eingetragen wird. Danach wird er verworfen, nicht gespeichert. Widersprechen sich Regeln, fragt diese Seite nach.</p>
         <details class="info"><summary aria-label="Mehr zum Lesen beim Hochladen">?</summary>
-          <span>So sortiert sich die Ablage fast von selbst. Gelesen wird nur, wenn es etwas zu tun gibt (eine Regel braucht den Inhalt, oder bei einer Mail fehlt der Absender). Soll eine Datei gar nicht gelesen werden, setze unten den Haken „top secret“: Dann wird sie nur abgelegt, Regeln lassen sie in Ruhe, und sie ist nur über deine Angaben auffindbar.</span>
+          <span>So sortiert sich die Ablage fast von selbst. Gelesen wird nur, wenn es etwas zu tun gibt (eine Regel braucht den Inhalt, oder bei einer Mail fehlt der Absender). Soll eine Datei gar nicht gelesen werden, setze unten den Haken „Ohne Auslesen“: Dann wird sie nur abgelegt, Regeln lassen sie in Ruhe, und sie ist nur über deine Angaben auffindbar.</span>
         </details>
       </div>
       <div class="with-info">
         <label class="check"><input type="checkbox" name="content_search" value="ja"{% if prefill.content_search %} checked{% endif %}> Inhaltssuche für diesen Upload AKTIVIEREN</label>
         <details class="info"><summary aria-label="Mehr zur Inhaltssuche">?</summary>
-          <span>Mit dem Haken wird der Text der Datei gespeichert, damit du später im Inhalt suchen kannst. Ohne Haken findest du sie über Titel, Tags und Angaben; du kannst die Inhaltssuche auf der Eintragsseite jederzeit nachträglich einschalten. Bei „top secret“ bleibt sie aus.</span>
+          <span>Mit dem Haken wird der Text der Datei gespeichert, damit du später im Inhalt suchen kannst. Ohne Haken findest du sie über Titel, Tags und Angaben; du kannst die Inhaltssuche auf der Eintragsseite jederzeit nachträglich einschalten. Bei „Ohne Auslesen“ bleibt sie aus.</span>
         </details>
       </div>
       <div class="with-info">
-        <label class="check"><input type="checkbox" name="secret" value="ja"{% if prefill.secret %} checked{% endif %}> Manuelle Eingabe / top secret: Inhalt nicht maschinell lesen</label>
-        <details class="info"><summary aria-label="Mehr zu top secret">?</summary>
+        <label class="check"><input type="checkbox" name="secret" value="ja"{% if prefill.secret %} checked{% endif %}> <span>Ohne Auslesen<br><span class="hint">Inhalt wird nicht automatisch ausgelesen und keine automatische Indexierung und Tags.</span></span></label>
+        <details class="info"><summary aria-label="Mehr zu „Ohne Auslesen“">?</summary>
           <span>Mit dem Haken wird die Datei normal abgelegt, aber nie ausgelesen: kein einmaliges Lesen, keine Inhaltssuche, später kein OCR und keine Regeln auf den Inhalt. Gefunden wird sie nur über deine Angaben. Einzige Ausnahme: Eine Mail lässt sich zum Anzeigen einmal lesen, nur nach Warnung und Bestätigung, ohne etwas zu speichern.</span>
         </details>
       </div>

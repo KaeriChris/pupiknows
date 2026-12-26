@@ -2,7 +2,7 @@
 //!
 //! **Wer was findet:** Jede Trefferliste filtert mit
 //! [`spaces::READABLE_IDS_SQL`]. Text aus Dateien zählt nur bei Einträgen mit
-//! Inhaltssuche und ohne „top secret“, auch wenn dieselbe Datei anderswo mit
+//! Inhaltssuche, nie bei „Ohne Auslesen“, auch wenn dieselbe Datei anderswo mit
 //! Inhaltssuche liegt; Angaben und Tags zählen immer. Die Reihenfolge hängt nur
 //! vom Eintrag selbst ab. FTS5-Ränge (`bm25`) bleiben ungenutzt, weil sie mit
 //! Zahlen aus allen Bereichen rechnen und so etwas über fremde verraten könnten.
@@ -776,7 +776,7 @@ mod tests {
         // Im Inhalt zählt der Wortanfang, kurze Wörter nur ganz.
         assert!(w.find(anna, "rechnung").await.is_empty());
         assert!(w.find(anna, "lo").await.is_empty());
-        // Angaben bleiben bei „top secret“ suchbar.
+        // Angaben bleiben bei „Ohne Auslesen“ suchbar.
         assert_eq!(w.find(bob, "beschrift").await, [secret]);
         // Inhalt und Angaben gemischt.
         assert_eq!(w.find(anna, "offen losungswort").await, [open]);

@@ -51,6 +51,7 @@ mod parts;
 mod password;
 mod previews;
 mod quota;
+mod recent;
 mod regel_konflikte;
 mod regeln;
 mod restore;
@@ -239,6 +240,7 @@ async fn serve(config: Config, demo: bool) -> std::io::Result<()> {
     let needs_wizard = store.phase() == Phase::Setup;
     let live = Arc::new(live::Live::new(max));
     let state = Arc::new(AppState {
+        recent: recent::Recent::default(),
         live: live.clone(),
         config,
         policy: policy.clone(),
@@ -254,6 +256,7 @@ async fn serve(config: Config, demo: bool) -> std::io::Result<()> {
             setup::Wizard::idle()
         },
     });
+    tokio::spawn(recent::expire(state.clone()));
     server::serve(listener, app::router(state), policy, tls, max, async move {
         server::shutdown_signal().await;
         live.stop();

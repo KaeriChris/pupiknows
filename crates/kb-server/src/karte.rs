@@ -52,7 +52,7 @@ struct CardPage {
     /// Wer noch zuständig werden kann.
     others: Vec<Person>,
     can_write: bool,
-    tags: Vec<(String, String)>,
+    tags: Vec<String>,
     tags_action: String,
     suggestions: Vec<String>,
     draft: Draft,
@@ -229,7 +229,7 @@ async fn show(
             checks,
             members,
             others,
-            tags: tags::with_urls(tag_list),
+            tags: tag_list,
             tags_action: format!("/eintrag/{id}/tags"),
             suggestions,
             max: cards::MAX_BODY,

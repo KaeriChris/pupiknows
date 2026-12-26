@@ -667,7 +667,7 @@ pub async fn reapply_entry(
             &current,
             StatusCode::UNPROCESSABLE_ENTITY,
             "Keine Regeln",
-            "Regeln gelten nur für Dateien ohne „top secret“.",
+            "Bei „Ohne Auslesen“ gelten keine Regeln.",
         ),
         Ok(Err(d)) => denied(&state, &current, d),
         Err(e) => db_error(&e),

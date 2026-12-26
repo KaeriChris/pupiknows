@@ -81,7 +81,7 @@ struct NotePage {
     can_write: bool,
     live: LiveView,
     /// Tags mit kodierter Adresse.
-    tags: Vec<(String, String)>,
+    tags: Vec<String>,
     tags_action: String,
     /// Karten, die diese Notiz verwenden.
     used_by: Vec<CardRef>,
@@ -530,7 +530,7 @@ async fn show(
             html: markdown::render(&note.body),
             can_write,
             live: LiveView::new(format!("/notiz/{id}/live"), note.version),
-            tags: crate::tags::with_urls(tags),
+            tags,
             tags_action: format!("/eintrag/{id}/tags"),
             used_by,
             suggestions,

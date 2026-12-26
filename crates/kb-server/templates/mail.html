@@ -5,8 +5,8 @@
 <h1 class="entry-title">{{ title }}</h1>
 {%- if ask %}
 <section class="card">
-  <h2>Top secret: Mail wirklich lesen lassen?</h2>
-  <p class="alert" role="alert">Diese Nachricht ist als „top secret“ abgelegt und wird sonst nie maschinell gelesen. Zum Anzeigen liest ein eigener, abgeschotteter Prozess sie jetzt einmal aus. Er endet danach, und es wird nichts gespeichert: weder Text noch Tags noch Suchdaten.</p>
+  <h2>Ohne Auslesen: Mail wirklich lesen lassen?</h2>
+  <p class="alert" role="alert">Diese Nachricht ist mit „Ohne Auslesen“ abgelegt und wird sonst nie maschinell gelesen. Zum Anzeigen liest ein eigener, abgeschotteter Prozess sie jetzt einmal aus. Er endet danach, und es wird nichts gespeichert: weder Text noch Tags noch Suchdaten.</p>
   <form method="post" action="/eintrag/{{ id }}/mail" class="button-row">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="confirm" value="ja">
@@ -29,7 +29,7 @@
   </ul>
   {%- endif %}
 </article>
-<p class="hint no-print">Drucken über den Browser (Strg+P). Die Ansicht entsteht bei jedem Öffnen aus der Originaldatei und wird nicht gespeichert{% if secret %}; bei „top secret“ fragt sie jedes Mal neu{% endif %}. Das Original lässt sich auf der Eintragsseite herunterladen.</p>
+<p class="hint no-print">Drucken über den Browser (Strg+P). Die Ansicht entsteht bei jedem Öffnen aus der Originaldatei und wird nicht gespeichert{% if secret %}; bei „Ohne Auslesen“ fragt sie jedes Mal neu{% endif %}. Das Original lässt sich auf der Eintragsseite herunterladen.</p>
 {%- when None %}
 <p class="alert" role="alert">Diese Nachricht lässt sich nicht anzeigen. Das Original lässt sich auf der Eintragsseite herunterladen.</p>
 {%- endmatch %}

@@ -5,9 +5,12 @@
   <p class="hint">Noch keine Tags.</p>
   {%- else %}
   <ul class="tag-list">
-    {%- for (t, u) in tags %}
+    {%- for t in tags %}
     <li class="tag">
-      <a href="/suche?tag={{ u }}">{{ t }}</a>
+      <form method="post" action="/suche" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button name="tag" value="{{ t }}" class="tag-link" title="Alles mit diesem Tag">{{ t }}</button>
+      </form>
       {%- if can_write %}
       <form method="post" action="{{ tags_action }}/entfernen" class="inline">
         <input type="hidden" name="csrf" value="{{ csrf }}">

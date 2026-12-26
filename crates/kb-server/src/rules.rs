@@ -13,7 +13,7 @@
 //! Regel im Bereich den Inhalt braucht oder bei einer Mail der Absender fehlt.
 //! Der Text wird nur hier im Speicher ausgewertet und danach verworfen;
 //! gespeichert wird er nur mit Inhaltssuche ([`crate::texts`]). Dateien mit
-//! „top secret“ werden nie gelesen und nie von Regeln berührt.
+//! „Ohne Auslesen“ werden nie gelesen und nie von Regeln berührt.
 //!
 //! Regex nutzt die `regex`-Crate: Laufzeit linear zur Textlänge (kein ReDoS),
 //! dazu Größengrenzen für den übersetzten Ausdruck. Der Faktor hängt aber vom
@@ -752,7 +752,7 @@ pub fn delete(c: &mut Connection, user: i64, id: i64) -> Result<Result<i64, Deni
 }
 
 /// Regeln für alle Dateien eines Bereichs erneut anwenden (braucht
-/// „Verwalten“; nie bei „top secret“). Liefert die Zahl der Dateien.
+/// „Verwalten“; nie bei „Ohne Auslesen“). Liefert die Zahl der Dateien.
 pub fn reapply_space(
     c: &Connection,
     user: i64,
@@ -770,7 +770,7 @@ pub fn reapply_space(
 }
 
 /// Regeln für einen Eintrag erneut anwenden (braucht „Schreiben“). `false`,
-/// wenn es keine Datei ist oder sie „top secret“ ist. Mehrfaches Drücken
+/// wenn es keine Datei ist oder sie „Ohne Auslesen“ ist. Mehrfaches Drücken
 /// merkt den Eintrag nur einmal vor; ein Durchgang liest ihn höchstens einmal.
 pub fn reapply_entry(c: &Connection, user: i64, id: i64) -> Result<Result<bool, Denied>, DbError> {
     let e = match entries::get(c, user, id, Role::Write)? {
@@ -913,7 +913,7 @@ impl Facts {
 }
 
 /// Lädt, was zur Auswertung nötig ist; `None`, wenn der Eintrag nicht mehr
-/// offen ist (gelöscht, erledigt oder „top secret“).
+/// offen ist (gelöscht, erledigt oder „Ohne Auslesen“).
 fn facts(c: &Connection, id: i64) -> Result<Option<Facts>, DbError> {
     let row = c
         .query_row(
@@ -1069,7 +1069,7 @@ async fn evaluate(x: &Extractor, id: i64, facts: Facts, body: Body) -> Option<Ve
 fn store(c: &mut Connection, id: i64, seen: &Facts, v: &Verdict) -> Result<bool, DbError> {
     let tx = c.transaction()?;
     match facts(&tx, id)? {
-        // Inzwischen gelöscht, erledigt oder „top secret“: nichts tun.
+        // Inzwischen gelöscht, erledigt oder „Ohne Auslesen“: nichts tun.
         None => {
             mark_done(&tx, id)?;
             tx.commit()?;
@@ -1146,7 +1146,7 @@ struct AppPlace {
 }
 
 /// Ort des Eintrags, wenn ihn die App bestimmt: keine Dokumentart gewählt und
-/// kein freier Ordner („Speichern unter“). `None` auch bei „top secret“.
+/// kein freier Ordner („Speichern unter“). `None` auch bei „Ohne Auslesen“.
 fn place_by_app(c: &Connection, id: i64) -> Result<Option<AppPlace>, DbError> {
     let row = c
         .query_row(
@@ -1226,7 +1226,7 @@ fn put(c: &Connection, id: i64, p: &AppPlace, doc_type: i64) -> Result<(), DbErr
     Ok(())
 }
 
-/// Noch offen und nicht „top secret“? Sonst als erledigt vermerken.
+/// Noch offen und nicht „Ohne Auslesen“? Sonst als erledigt vermerken.
 fn still_open(c: &Connection, id: i64) -> Result<bool, DbError> {
     let open = c
         .query_row(
@@ -1315,7 +1315,7 @@ pub async fn apply(db: &Db, x: &Extractor) -> usize {
         let body = match (job.stored_text, job.read) {
             (Some(t), _) => Body::Text(t),
             (None, Some((stored, kind))) => {
-                // Kurz vor dem Lesen noch einmal: inzwischen „top secret“?
+                // Kurz vor dem Lesen noch einmal: inzwischen „Ohne Auslesen“?
                 match db.call(move |c| still_open(c, id)).await {
                     Ok(true) => {}
                     Ok(false) => continue,
@@ -1616,7 +1616,11 @@ mod tests {
         let hit = add("strom.txt", b"Verbrauch 4711 kWh, Abschlag 80 EUR", false).await;
         let miss = add("gas.txt", b"Gas: 1200 kWh", false).await;
         let secret = add("geheim.txt", b"Verbrauch 4711 kWh, Abschlag 80 EUR", true).await;
-        assert_eq!(apply(&db, &x).await, 2, "top secret wird nicht angefasst");
+        assert_eq!(
+            apply(&db, &x).await,
+            2,
+            "„Ohne Auslesen“ wird nicht angefasst"
+        );
         let state = |id| {
             let db = db.clone();
             async move {
@@ -1651,7 +1655,7 @@ mod tests {
         assert_eq!(state(miss).await.1, None);
         assert_eq!(state(secret).await.0, Vec::<String>::new());
 
-        // Erneut anwenden: nur Verwalter für den Bereich, nie bei top secret.
+        // Erneut anwenden: nur Verwalter für den Bereich, nie bei „Ohne Auslesen“.
         let (denied, n) = db
             .call(move |c| {
                 Ok((

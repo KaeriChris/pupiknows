@@ -86,7 +86,7 @@ pub struct Entry {
     pub folder_id: Option<i64>,
     /// Eingeordnet?
     pub filed: bool,
-    /// „Manuelle Eingabe / top secret“: nie maschinell lesen.
+    /// „Ohne Auslesen“: nie maschinell lesen.
     pub secret: bool,
     /// Inhaltssuche aktiv: Text wird gespeichert.
     pub content_search: bool,
@@ -242,7 +242,7 @@ pub struct NewFile {
     /// Einordnung beim Hochladen; `None`: noch nicht eingeordnet.
     pub place: Option<Details>,
     /// Anhang dieser Nachricht: übernimmt deren Einordnung, in derselben
-    /// Transaktion. Ist die Nachricht weg, „top secret“ oder in einem anderen
+    /// Transaktion. Ist die Nachricht weg, „Ohne Auslesen“ oder in einem anderen
     /// Bereich, wird nichts angelegt ([`Denied::NotFound`]).
     pub parent: Option<i64>,
 }
@@ -786,7 +786,7 @@ pub fn rename(
 /// Ordnet einen Eintrag ein (braucht „Schreiben“): Dokumentart, Datum und
 /// manuelle Angaben setzen; der Eintrag kommt in den passenden festen Ordner.
 /// Liegt er schon in einem Ordner, der noch passt, bleibt er dort; ändern sich
-/// weder Dokumentart noch Datum, bleibt er immer, wo er ist. Wird „top secret“
+/// weder Dokumentart noch Datum, bleibt er immer, wo er ist. Wird „Ohne Auslesen“
 /// entfernt, bleibt die Automatik aus, bis jemand die Regeln erneut anwendet.
 pub fn classify(
     c: &mut Connection,
@@ -851,7 +851,7 @@ pub fn classify(
             d.note
         ],
     )?;
-    // Bei „top secret“ löscht ein Trigger den gelesenen Text, wenn ihn sonst
+    // Bei „Ohne Auslesen“ löscht ein Trigger den gelesenen Text, wenn ihn sonst
     // niemand braucht (Migration 0013).
     tx.commit()?;
     Ok(Ok(Ok(())))

@@ -6,9 +6,9 @@ use std::sync::Arc;
 use askama::Template;
 use axum::{
     Extension, Form,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
 
@@ -75,32 +75,68 @@ struct LinkPage {
     error: Option<&'static str>,
 }
 
-/// Eingabe der Suche.
-#[derive(Debug, Deserialize)]
-pub struct LinkQuery {
+/// Formular der Suche.
+#[derive(Deserialize)]
+pub struct LinkSearch {
+    csrf: String,
     #[serde(default)]
     q: String,
 }
 
-/// Sucht, womit sich die Karte verknüpfen lässt. Ohne Suchwort stehen hier die
-/// zuletzt geänderten Notizen und Dateien.
+/// Nimmt eine Suche an. Das Suchwort bleibt aus der Adresse heraus
+/// (siehe [`crate::recent`]).
+pub async fn search(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Path(id): Path<i64>,
+    Form(f): Form<LinkSearch>,
+) -> Response {
+    if !current.csrf_ok(&f.csrf) {
+        return pages::csrf_failed(&state);
+    }
+    let q = f.q.trim();
+    if q.is_empty() {
+        return Redirect::to(&format!("/karte/{id}/verknuepfen")).into_response();
+    }
+    // Ein Zeichen mehr, damit die Prüfung „zu lang“ noch erkennt.
+    let q = q.chars().take(search::MAX_QUERY + 1).collect();
+    state.recent.set_link(current.token_hash, id, q);
+    Redirect::to(&format!("/karte/{id}/verknuepfen/suche")).into_response()
+}
+
+/// Zeigt die Treffer der letzten Suche zu dieser Karte.
+pub async fn hits(
+    State(state): State<Arc<AppState>>,
+    Extension(current): Extension<Current>,
+    Path(id): Path<i64>,
+) -> Response {
+    match state.recent.link(current.token_hash, id) {
+        Some(q) => show(&state, &current, id, &q).await,
+        None => Redirect::to(&format!("/karte/{id}/verknuepfen")).into_response(),
+    }
+}
+
+/// Bietet die zuletzt geänderten Notizen und Dateien an.
 pub async fn page(
     State(state): State<Arc<AppState>>,
     Extension(current): Extension<Current>,
     Path(id): Path<i64>,
-    Query(input): Query<LinkQuery>,
 ) -> Response {
+    show(&state, &current, id, "").await
+}
+
+/// Sucht, womit sich die Karte verknüpfen lässt.
+async fn show(state: &AppState, current: &Current, id: i64, raw: &str) -> Response {
     let Some(db) = state.store.db() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let uid = current.user.id;
-    let raw = input.q.trim();
     let (words, error) = match search::parse(raw) {
         Ok(w) => (Some(w), None),
         Err(e) => (None, Some(e.message())),
     };
     let Some(slot) = suche::slot(uid).await else {
-        return suche::busy(&state, &current);
+        return suche::busy(state, current);
     };
     let loaded = db
         .call(move |c| {
@@ -123,7 +159,7 @@ pub async fn page(
         .await;
     let (title, found) = match loaded {
         Ok(Ok(v)) => v,
-        Ok(Err(d)) => return refused(&state, &current, d.into(), false),
+        Ok(Err(d)) => return refused(state, current, d.into(), false),
         Err(e) => return db_error(&e),
     };
     let offers = found
@@ -142,7 +178,7 @@ pub async fn page(
         .collect();
     pages::render_status(
         &LinkPage {
-            layout: notiz::layout(&state, &current),
+            layout: notiz::layout(state, current),
             csrf: current.csrf.clone(),
             id,
             title,

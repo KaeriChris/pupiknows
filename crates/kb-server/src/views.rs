@@ -1,7 +1,7 @@
 //! Gespeicherte Ansichten der Suche. Jede gehört genau einem Konto; alle
 //! Funktionen greifen nur auf die des angegebenen Kontos zu.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{db::DbError, token};
 
@@ -17,22 +17,29 @@ pub struct View {
     pub id: i64,
     /// Name.
     pub name: String,
-    /// Suche als Adresse ohne Pfad (`q=…&art=…`).
-    pub query: String,
 }
 
 /// Ansichten eines Kontos, nach Name.
 pub fn list(c: &Connection, user: i64) -> Result<Vec<View>, DbError> {
     let mut stmt =
-        c.prepare("SELECT id, name, query FROM search_views WHERE user_id = ?1 ORDER BY name, id")?;
+        c.prepare("SELECT id, name FROM search_views WHERE user_id = ?1 ORDER BY name, id")?;
     let rows = stmt.query_map([user], |r| {
         Ok(View {
             id: r.get(0)?,
             name: r.get(1)?,
-            query: r.get(2)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Suche einer Ansicht (`q=…&art=…`), wenn sie dem Konto gehört.
+pub fn get(c: &Connection, user: i64, id: i64) -> Result<Option<String>, DbError> {
+    Ok(c.query_row(
+        "SELECT query FROM search_views WHERE id = ?1 AND user_id = ?2",
+        [id, user],
+        |r| r.get(0),
+    )
+    .optional()?)
 }
 
 /// Speichert eine Ansicht; eine mit demselben Namen wird ersetzt. `false`,
@@ -83,7 +90,9 @@ mod tests {
             assert!(save(c, anna, "STROM", "q=neu")?);
             let own = list(c, anna)?;
             assert_eq!(own.len(), 1, "gleicher Name ersetzt");
-            assert_eq!((&*own[0].name, &*own[0].query), ("STROM", "q=neu"));
+            assert_eq!(own[0].name, "STROM");
+            assert_eq!(get(c, anna, own[0].id)?.as_deref(), Some("q=neu"));
+            assert_eq!(get(c, bob, own[0].id)?, None, "fremde nicht lesbar");
             assert!(!delete(c, bob, own[0].id)?, "fremde nicht löschbar");
             for i in 1..MAX_VIEWS {
                 assert!(save(c, anna, &format!("n{i}"), "q=x")?);

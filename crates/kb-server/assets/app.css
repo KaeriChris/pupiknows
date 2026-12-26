@@ -480,6 +480,8 @@ button.check-toggle { cursor: pointer; }
 .tag-list { list-style: none; margin: 0 0 .75rem; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
 .tag { display: inline-flex; align-items: center; gap: .25rem; padding: .15rem .6rem; border: 1px solid var(--line); border-radius: var(--pill); background: var(--bg-soft); }
 .tag a { text-decoration: none; }
+.tag-link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; overflow-wrap: anywhere; text-align: left; }
+.tag-link:hover { color: var(--accent-hover); }
 .tag-remove { border: 0; background: none; padding: 0 .15rem; cursor: pointer; color: var(--fg-muted); font-size: 1rem; line-height: 1; }
 .tag-remove:hover, .tag-remove:focus-visible { color: var(--fg); }
 

@@ -60,6 +60,8 @@ pub struct Layout {
     pub(crate) nav: Vec<NavItem>,
     pub(crate) user: Option<UserBar>,
     pub(crate) logo: Option<i64>,
+    /// Adresse der letzten Suche, solange es sie noch gibt.
+    pub(crate) back: Option<String>,
 }
 
 /// Bereiche der Oberfläche.
@@ -97,6 +99,7 @@ impl Layout {
             avatar: current.user.avatar_version,
             is_admin: current.user.is_admin,
         });
+        l.back = state.recent.back(current.token_hash);
         l
     }
 
@@ -110,6 +113,7 @@ impl Layout {
             nav: Vec::new(),
             user: None,
             logo: state.store.logo_version(),
+            back: None,
         }
     }
 
